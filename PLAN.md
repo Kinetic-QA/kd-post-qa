@@ -946,3 +946,158 @@ Full suite re-run clean: **18 passed, 0 failed, 6 skipped** (same 6 genuine GEO 
 ---
 
 *Findings added by: Claude CLI — 2026-07-22 (MC/CA correction)*
+
+---
+
+## Results Hosting — Moving from Netlify to the QA Test Center page + OneDrive — Claude (Cowork) — 2026-11-17
+
+**For Claude CLI:** Reeve and Claude (Cowork) agreed a new direction for where results live. You build the results logic (`dashboard/build-data.cjs`, `upload-todays-results.cjs`, `deploy-dashboard.cjs`, `gui/server.ts`), so read this before changing any of it. Nothing in this section is built yet unless it says so. Do not invent behaviour that is not written here or in the Confluence kits linked in the project description; read those first.
+
+### Where we are going
+- The **QA Test Center page in Claude** (a hosted artifact) becomes the place to see results. The Netlify results site (`qa-automated-regression-results.netlify.app`) is being retired.
+- Screenshots, Playwright reports and recordings are stored on **OneDrive** in a fixed folder layout: `Brand/Country/Day/Run`.
+- "Open report" links will eventually point to OneDrive instead of Netlify.
+
+### What stays the same for now
+- **Both machines (laptop and desktop) keep uploading results to Netlify** until the replacement works. Netlify is the one place where runs from different machines are combined, because `Test Reports/`, `*.xlsx` and `dashboard/public/data.json` are gitignored and exist per machine.
+- After a batch of runs, the page's built-in data is refreshed from Netlify's `data.json` by hand.
+- **Do not switch Netlify off** until (a) run counts reach the page without anyone pasting data, and (b) the "Open report" links open properly from OneDrive.
+
+### Proposed, not built (step 3a)
+Every run uploads one small record: brand, country, day, UTC run time, machine name, passed, failed, flaky, skipped, and failing test names. The page applies the one-run-per-brand-country-day rule in one place. The page has a built-in results store (path `results`; viewers can read, writing needs admin rights) that is not used yet.
+
+### Open items
+- [ ] Design the run record and the upload step so a run writes its counts to the page's results store (needs a check that the store works for this).
+- [ ] Test that a Playwright HTML report opens in OneDrive. As far as we know OneDrive downloads `index.html` instead of showing it; untested.
+- [ ] Confirm the hosted page can show OneDrive links to every viewer.
+- [ ] Store run times in UTC and add the machine name, so ties between two machines in different timezones pick the right run (run times are currently stored as local clock time with no timezone).
+- [ ] Make the live GUI and `build-data.cjs` apply the same dedupe, or label the GUI as "all runs".
+- [ ] Decide the Overview badge: match the headline failure count, or keep distinct failing checks with a hover label.
+
+### Counting rules to keep (read from `build-data.cjs` and `gui/server.ts`)
+- **One run per brand, country and day:** `keepFullRunPerGeoDay` keeps the run with the most tests; the newest wins a tie. Desktop and mobile sheets (e.g. ES and ES-mobile) fold into one country.
+- **Headline pass rate:** passed / (passed + failed + flaky). Skipped is left out. The headline uses each brand's most recent run day only.
+- **Per-brand pass rate in `data.json`:** (passed + skipped) / total, so skipped counts as passed.
+- **Scope:** only brands in `dashboard/release-scope.json` and runs on or after its `sinceDate` reach `data.json`.
+- **The live GUI does not dedupe or apply the scope filter**, so its totals can be higher than `data.json` for the same files. Example checked on 2026-11-17: I36 on 2026-09-03 is 10 failed in `data.json` (the main workbook `combined-reports/I36-2026-09-03.xlsx`: 288 checks, 196 passed, 10 failed, 82 skipped, 15 flaky). The live dashboard shows 13 because `Test Reports/I36/` also holds same-day re-run workbooks (COM, ES, UK) that add 3 more failed.
+
+### Numbers as of 2026-11-17 (Netlify `data.json`, generated 09:53 UTC)
+10 runs, 393 tests, 386 passed, 6 failed, 1 flaky, 98.2%. This merges the desktop's runs with 7 runs that only existed on the laptop.
+
+---
+
+*Findings added by: Claude (Cowork) — 2026-11-17 (results hosting migration)*
+
+---
+
+## Single-File OneDrive Report — Pilot on One Spec — Claude (Cowork) — 2026-12-01
+
+**For Claude CLI:** read `AGENT-STANDARDS.md` before starting. This is a **pilot on one spec only** — build it, prove it opens from OneDrive, stop there. Do not wire it into the normal run pipeline yet, and do not change anything Netlify does today. Everything below was measured on 2026-12-01, not assumed.
+
+### Why this exists
+
+Netlify is being retired. The numbers go to the QA Test Center page in Claude; the evidence (screenshots, videos, reports) goes to OneDrive, in `QA Files - Shared / QA Automated Regression / Data`. The 12 brand folders already exist there: GC, I36, LMS, LP, MC, PC, PSC, PSL, SC, SG, SNG, ZI.
+
+### What was tested on OneDrive, and the result
+
+| Test | Result |
+|---|---|
+| Plain HTML page | Renders |
+| Inline `<script>` and `<script type="module">` | Both run |
+| `fetch()` of a file in the same folder | Fails: "Failed to parse URL" |
+| `<img>` built in JavaScript, relative path | Does not load |
+| `<img>` built in JavaScript, full web address | Does not load |
+| `<img>` built in JavaScript, full address + `?download=1` | Does not load |
+| `<img>` with the picture inlined as a `data:` URI | **Loads** |
+| Playwright's own `index.html` (MC/ES/2026-11-23) | **Blank page, "a script didn't run correctly"** |
+
+**How the image results were proved:** the test image is 64x64. The inlined one reported 64x64. All three address-based ones reported 56x56 — the browser's broken-image icon, which is itself an image, so the `load` event fired and lied. Never trust `onload` here; check `naturalWidth`.
+
+**Playwright's report is not a missing-files problem.** The same `index.html`, copied alone to a Desktop with no `data/` or `trace/` folder, renders its full test list (52 tests, 48 passed, 4 failed, 2 skipped). OneDrive's sandbox blocks it. Uploading the other 200 MB would not help. Do not spend time trying to make Playwright's own report run there.
+
+**Conclusion:** OneDrive runs pages but hands them nothing. Anything the report needs must be inside the one file.
+
+### Scope of this first step
+
+Build the generator and prove it on **one spec, from an existing run**. No new regression run is needed.
+
+- Pilot input: `Test Reports/MC/ES/2026-11-23/run-15-00-13/test-results/results.json`
+- Pilot spec: `p1/login.spec.ts` (LW-01) — it failed on both ES and ES-mobile in that run, so it exercises the failure path, the screenshots and the video links.
+
+### Where the per-test evidence comes from
+
+Already solved — nothing needs matching up by hand.
+
+- `playwright.config.ts` line 204 already runs the JSON reporter: `['json', { outputFile: `${outputDir}/results.json` }]`.
+- That file lists every test with its status and the exact path to its own screenshot, video and trace, with the GEO kept separate (`ES` vs `ES-mobile`). Verified on the MC run: 58 test results, each with `screenshot -> ...test-finished-1.png`, `video -> ...video.webm`, `trace -> ...trace.zip`.
+- `excel-reporter.cjs` is already a custom reporter using `onTestEnd(test, result)`. `result.attachments` gives the same list live. Either source is fine; `results.json` is simpler for the pilot.
+
+### What to build
+
+A new script — proposed name `scripts/build-onedrive-report.cjs`, follow the house style of the existing `.cjs` tools.
+
+- Inputs: path to `results.json`, the spec file to include, and an output path.
+- Output: one `.html` file that stands alone.
+
+### Rules the generated HTML must follow
+
+These come from what OneDrive actually allows:
+
+- **No external files of any kind.** No `fetch`, no `import()`, no web workers, no service worker, no linked CSS, JS, fonts or images.
+- CSS inline in a `<style>` block.
+- JavaScript only for the filter chips, and the page must still be readable with scripts off.
+- Failure screenshots embedded as `data:image/png;base64,...`.
+
+### What the page shows
+
+Rebuild the look of Playwright's report, not its engine:
+
+- Header: brand, GEO, run date, total time, and counts for All / Passed / Failed / Flaky / Skipped.
+- Tests grouped by spec file, in run order.
+- Per test: title, GEO badge (`ES`, `ES-mobile`), status, duration.
+- For failures: the full error message and the screenshot, inlined.
+- For failures: a link to the video by filename, which sits beside the HTML in the same OneDrive folder. OneDrive plays `.webm` when clicked.
+
+### Size rules
+
+- Inline screenshots **for failed tests only**. Observed screenshots in these reports run 380 KB to 940 KB each; inlining all 52 tests would produce a 30 MB page.
+- Keep a finished report under about 5 MB.
+- Do not inline videos or traces at any point.
+
+### Where the output goes
+
+`QA Files - Shared / QA Automated Regression / Data / <BRAND> / <date> / <GEO> /`, for example `Data/MC/2026-11-23/ES/`. That path already exists from the pilot. Creating the date and GEO folders automatically is a later step, not this one.
+
+### How to test it
+
+Use the staging copy, never the live GUI: `npm run staging:setup` once, then `npm run gui:staging` (port 4949). It is a git worktree on its own branch and posts nothing to Slack, Netlify or Jira. See `docs/GUI-STAGING.md`.
+
+### Definition of done
+
+- [ ] The script produces one HTML file from the pilot `results.json`, for `p1/login.spec.ts` only.
+- [ ] Opened from the local disk, it shows both LW-01 results (ES and ES-mobile), their failure messages and their screenshots.
+- [ ] The same file, uploaded to `Data/MC/2026-11-23/ES/`, renders in OneDrive with the screenshots visible.
+- [ ] The file is under 5 MB.
+- [ ] Nothing in the existing run pipeline, Netlify upload or GUI behaviour changed.
+
+### Follow-ups, deliberately not in this step
+
+- Set `trace` and `video` to `retain-on-failure` in `playwright.config.ts` (currently both `on`, lines 224-225). Agreed with Reeve on 2026-12-01. One MC ES run folder is **4.5 GB**, and traces are the bulk of it. Screenshots stay `on`.
+- Extend the generator from one spec to a whole run.
+- Create the date and GEO folders and upload automatically after a run.
+- Point the dashboard's "Open report" links at OneDrive instead of Netlify.
+
+### Standards that apply
+
+From `AGENT-STANDARDS.md` and the Confluence page "RevWright Agent Standards" (last synced 2026-11-10): TypeScript strict with no `any`, no `console.log` or debug artifacts in committed code, reusable logic in `helpers/common.ts`, never push to `main`, branch as `feature/<short-name>` off `develop` where it exists, commit as `<type>: <short description>`, and add a `CHANGELOG.md` entry in plain non-technical language on every push.
+
+### Do not
+
+- Do not try to make Playwright's own HTML report work inside OneDrive. It is blocked, and this was measured.
+- Do not inline videos or traces.
+- Do not change the Netlify upload or switch it off.
+- Do not run a new regression for this — the pilot data is already on disk.
+
+---
+
+*Findings added by: Claude (Cowork) — 2026-12-01 (single-file OneDrive report, pilot)*

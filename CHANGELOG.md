@@ -15,6 +15,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - **A run can now be turned into small files the results page can read from OneDrive.** The new `npm run report-data` takes one finished run and writes a `report.json` (every check with its status, steps, timing and first error, about 45 KB), every screenshot as its own picture, every recording, and a GIF copy of each recording. The page can't play videos straight from OneDrive, but it can show GIFs. Each GIF is kept under 3.5 MB, and a test that was retried keeps a separate screenshot and recording for each attempt. A second mode combines all of a day's countries into one report.
 - **New setting: `ONEDRIVE_QA_DIR`.** Each person adds the path of their synced "QA Automated Regression\Data" folder to their own `.env` (the path is different on every computer). If it's missing, the upload says so clearly instead of guessing.
+- **A written plan for moving test reports to OneDrive (PLAN.md).** It records what the shared OneDrive folder and the QA Automated Regression page can and cannot do with a report, the file layout, how long screenshots and recordings are kept (the last 3 runs per brand and country, or anything newer than 90 days, or anything pinned as a release baseline), and what is still to be built.
 - **ffmpeg now comes with the project.** It's the free tool that turns recordings into GIFs. It installs automatically with `npm install`, so nobody has to set it up by hand.
 
 ### Changed
