@@ -1101,3 +1101,190 @@ From `AGENT-STANDARDS.md` and the Confluence page "RevWright Agent Standards" (l
 ---
 
 *Findings added by: Claude (Cowork) — 2026-12-01 (single-file OneDrive report, pilot)*
+
+---
+
+## OneDrive Upload + Dashboard Reads OneDrive — Claude (Cowork) — 2026-12-01 (second entry)
+
+**For Claude CLI:** this supersedes the "Proposed, not built (step 3a)" paragraph in the Results Hosting section above — the small per-run record is no longer needed. Everything below was measured on 2026-12-01 with real files, not assumed. The single-spec report generator already works; what follows is the upload step and how the dashboard gets its numbers.
+
+### What is now proven
+
+| Tested | Result |
+|---|---|
+| An artifact page calling the viewer's Microsoft 365 connector | Works (`mcp` capability, `claude.use("mcp")`) |
+| Reading a OneDrive file addressed by folder path | Works — a path survives re-uploads, unlike an item id |
+| Reading the real `dashboard/public/data.json` (127,494 characters) | Arrives whole and parses: 12 runs, 498 tests, 488 passed, 8 failed, 2 flaky, 17 days, 500 test records |
+| A generated single-file report opening from OneDrive | Works — `MC-ES-2026-11-23-report.html`, 8 MB |
+
+So the dashboard can read its numbers straight out of OneDrive. The manual "Publish" step on the Results data tab becomes a fallback, not the normal path.
+
+### The shape of it
+
+```
+regression run finishes
+  -> single-file report(s)  -> Data/<BRAND>/<date>/<GEO>/
+  -> the run's videos       -> Data/<BRAND>/<date>/<GEO>/
+  -> dashboard/public/data.json -> Data/data.json   (one fixed path, replaced each time)
+                                      |
+                        dashboard reads it on open, through the viewer's connector
+```
+
+### What CLI builds: the upload step
+
+After a run completes, upload three things, choosing the folder from the brand, date and GEO of the run that just finished:
+
+1. The single-file report(s) for that run into `Data/<BRAND>/<date>/<GEO>/`, creating the date and GEO folders if they are missing. The 12 brand folders already exist.
+2. That run's videos into the same folder.
+3. `dashboard/public/data.json` to `Data/data.json` — always the same path, replacing what is there. This is what the dashboard reads, so it must be the merged file, not a per-run file.
+
+**Recommended mechanism: the OneDrive sync client.** Add the shared folder with "Add shortcut to My files" in OneDrive on the web, then sync it on the machine. The upload is then an ordinary folder copy plus `mkdir`, it handles gigabytes, and no credentials go anywhere near the repo. Ask Reeve to set the shortcut up before building this.
+
+**Alternative, only if asked:** Microsoft Graph with an app registration. That needs DevOps and a stored secret — do not start down this road without asking first.
+
+**Keep the Netlify upload working** until the dashboard has switched over and the team has confirmed it. Two destinations for a while is fine.
+
+### Exact locations
+
+- Shared folder: `QA Files - Shared / QA Automated Regression / Data`, in Edward's OneDrive, shared with the QA team.
+- OneDrive drive id: `b!POME44oQ2UqrC93BBSdRkuxNz9V0HxtOjPMxC_Av-5tErflc42g6To2GLCB9OKhY`
+- Path used by the dashboard, relative to the drive root: `QA Files - Shared/QA Automated Regression/Data/data.json`
+- Brand folder codes already created: GC, I36, LMS, LP, MC, PC, PSC, PSL, SC, SG, SNG, ZI
+
+### The dashboard side — Claude's job, not CLI's
+
+Handled in the artifact, not the repo. Recorded here so the two halves stay in step:
+
+- The page declares the `mcp` capability for the `Microsoft 365` connector, tool `read_resource`.
+- It calls `read_resource` with `file:///<driveId>/<path>` and uses the parsed `data.json` exactly as it uses the published file today — same format, no change needed in `build-data.cjs` output.
+- Fallbacks, in order: OneDrive, then the last manually published results, then the snapshot built into the page. A viewer without the Microsoft 365 connector in claude.ai, or without access to the shared folder, sees the fallback rather than a blank page.
+- Report links: the page already sends a run to its OneDrive report where one exists, and to Netlify otherwise. That list is hardcoded for now. **Better: have `build-data.cjs` write each run's report location into `data.json`**, and the page will follow it with no list to maintain. Worth doing as part of this work.
+
+### Rules already established — do not rediscover these
+
+- OneDrive runs a page's scripts but hands it **no neighbouring file**, by any address form. Only what is inside the one file works. This is why reports are self-contained.
+- An image that fails to load there still fires `onload`; the browser's broken-image icon is itself an image. Check `naturalWidth`, never the event.
+- Playwright's own HTML report does not run in OneDrive at all — blank page, blocked script. Confirmed it is not a missing-files problem: the same file renders fully from a local disk with no `data/` or `trace/` folder beside it.
+
+### Definition of done
+
+- [ ] A finished run puts its report, its videos and the updated `data.json` into the right OneDrive folders without anyone dragging files.
+- [ ] `Data/data.json` matches `dashboard/public/data.json` after a run.
+- [ ] The date and GEO folders are created automatically when they do not exist.
+- [ ] The Netlify upload still works and is unchanged.
+- [ ] `CHANGELOG.md` updated in plain language.
+
+### Still open
+
+- `trace` and `video` to `retain-on-failure` in `playwright.config.ts` (both are `on` at lines 224-225; one MC ES run folder is 4.5 GB). Agreed with Reeve on 2026-12-01. Screenshots stay `on`.
+- Extend the report generator from one spec to a whole run, if the current one is still per-spec.
+- Confirm a teammate, not just Reeve, can open the dashboard and see OneDrive numbers. Until that is checked, the fallback matters.
+
+### Standards that apply
+
+`AGENT-STANDARDS.md` and the Confluence page "RevWright Agent Standards": TypeScript strict with no `any`, no `console.log` in committed code, reusable logic in `helpers/common.ts`, never push to `main`, branch `feature/<short-name>`, commit `<type>: <short description>`, CHANGELOG entry in plain non-technical language on every push.
+
+### Do not
+
+- Do not put OneDrive or Microsoft credentials in the repo. Use the synced folder.
+- Do not change the format `build-data.cjs` writes — the dashboard reads it as-is.
+- Do not switch off the Netlify upload yet.
+- Do not try to host Playwright's own report in OneDrive.
+
+---
+
+*Findings added by: Claude (Cowork) — 2026-12-01 (OneDrive upload and dashboard reads)*
+
+---
+
+## GUI "Upload" Goes to OneDrive Instead of Netlify — Claude (Cowork) — 2026-12-01 (third entry)
+
+**For Claude CLI:** OneDrive is now proven to replace Netlify (see the two sections above for the evidence). This section says what to change in the Upload path. The behaviour stays the same — only the destination and the file selection change. Read `AGENT-STANDARDS.md` first.
+
+### What the Upload button does today — keep all of this
+
+Read from the code on 2026-12-01, so it is not guesswork:
+
+- `gui/server.ts` route `POST /upload-to-netlify` (line 2263) is **pinned to the exact run that was reviewed**: it passes `PINNED_REPORT_FOLDERS` (the exact `report-<port>` folder per GEO) and `EXCEL_REPORT_FILE`, and refuses with a clear message when the page is out of date and carries no run token. A listed folder that no longer exists stops the deploy; it never silently falls back to a different run.
+- It then runs `deploy-dashboard.cjs` with `TEST_BRAND` and `TEST_DATE`.
+- `deploy-dashboard.cjs` stages that brand and date's per-GEO reports under `reports/<BRAND>/<DATE>/<GEO>/`, plus the merged report from `_blob-reports/<date>-merged-html-report`, writes a small index page listing them, points `data.json`'s `reportUrl` at them, and deploys `dashboard/public` on top of what is live.
+- It **already skips trace .zip attachments** (the same optimization `deploy-reports.cjs` uses, with `stripTraceButtons`). Keep that idea and go further — see below.
+- Afterwards the GUI surfaces a non-fatal note when the brand is not in `release-scope.json` yet.
+- `upload-todays-results.cjs` is the automatic version for the "Done Today's test" trigger: it detects which brands have a folder dated today, skips `TESTORDER`, rebuilds `data.json`, then uploads each brand.
+- **Staging never uploads** (`helpers/staging.cjs` blocks it in both scripts).
+
+Every one of those behaviours must survive the change: the pinning, the refusal on a stale page, the no-silent-fallback rule, the brand detection, the `TESTORDER` exclusion, the release-scope note, and the staging block.
+
+### What changes
+
+| Today | After |
+|---|---|
+| Destination is the Netlify site | Destination is the synced OneDrive folder |
+| Uploads a Playwright report folder per GEO | Uploads one self-contained report file per run |
+| Uploads every video | Uploads videos for failed and flaky tests only |
+| Traces stripped from the staged copy | Traces not uploaded at all |
+| `data.json` published with the site | `data.json` copied to one fixed path the dashboard reads |
+
+### Where the files go
+
+The shared folder is **synced to the machine**, so uploading is an ordinary `mkdir` plus file copy. No credentials, no Graph API, no app registration. Confirmed writable from this PC on 2026-12-01 at:
+
+`C:\Users\tnree\OneDrive - Prime Gaming\QA Files - Shared\QA Automated Regression\Data`
+
+That path differs per machine, so **read it from an env var** (for example `ONEDRIVE_QA_DIR`) in `.env`, which is gitignored, with a clear thrown error when it is missing or does not exist. Do not hardcode it.
+
+Layout, which already exists for all 12 brands:
+
+```
+Data/
+  data.json                         <- one fixed path, replaced every upload
+  <BRAND>/<date>/<GEO>/
+      <BRAND>-<GEO>-<date>-report.html
+      <GEO>-<TEST-ID>-<name>.webm   <- failures and flaky only
+```
+
+### What gets uploaded, and what does not
+
+Measured sizes from the MC ES run of 2026-11-23, so the targets are real:
+
+| Item | Today | Rule for OneDrive |
+|---|---|---|
+| Raw run folder | 4.5 GB | Never uploaded |
+| Playwright report folder | 160-200 MB, ~155 files | Replaced by one self-contained HTML |
+| Traces (`trace/`, `*.zip`) | Stripped for Netlify | Not uploaded at all. They do not work in OneDrive and are the bulk of the 4.5 GB |
+| Videos | All 52 uploaded, including one of 34 MB | Only for tests that failed or were flaky |
+| Screenshots | All kept | Failure screenshots inlined into the report; passing ones not uploaded |
+| Report file | n/a | 8 MB for the whole MC ES run; 2.75 MB for one spec |
+
+A finished run folder should be a few MB of report plus a handful of failure videos, instead of hundreds of MB.
+
+### Config change that belongs with this
+
+In `playwright.config.ts`, `screenshot: 'on'`, `video: {mode:'on'}` and `trace: 'on'` at lines 223-225 capture everything for every test, pass or fail. Set **video and trace to `retain-on-failure`** and leave screenshot `on`, since failure screenshots are what the report inlines. Agreed with Reeve on 2026-12-01. The comment at line 157 about evidence review still holds — evidence for anything that actually failed is kept in full.
+
+### Staging must never write to OneDrive
+
+The shared folder is team-facing, exactly like Netlify. Extend the existing `helpers/staging.cjs` block to the new destination, so a run from the staging copy can generate a report locally but cannot place anything in `Data/`. Easiest safe default: in staging, write to a local throwaway folder and print where it went.
+
+### Definition of done
+
+- [ ] The GUI Upload button places the run's report, its failure videos and the updated `data.json` into the OneDrive folder, keeping the pinning and the stale-page refusal.
+- [ ] "Done Today's test" does the same for every brand detected for that date, still skipping `TESTORDER`.
+- [ ] No traces, no passing-test videos and no raw run folders reach OneDrive.
+- [ ] `Data/data.json` matches `dashboard/public/data.json` after an upload.
+- [ ] Staging cannot write to the shared folder.
+- [ ] The OneDrive folder path comes from `.env`, with a clear error when unset.
+- [ ] The Netlify upload still works and is unchanged — it stays as a safety net for now.
+- [ ] `CHANGELOG.md` updated in plain language.
+
+### Do not
+
+- Do not remove or break the Netlify upload yet. Both run side by side until the team has used the OneDrive one for a few cycles.
+- Do not hardcode anyone's OneDrive path, and do not put credentials in the repo.
+- Do not upload traces, or videos for tests that passed.
+- Do not change the format `build-data.cjs` writes — the dashboard reads it as-is.
+- Do not try to migrate the old Netlify reports. History stays on Netlify until it stops mattering; only new runs go to OneDrive.
+
+---
+
+*Findings added by: Claude (Cowork) — 2026-12-01 (GUI upload switches to OneDrive)*
