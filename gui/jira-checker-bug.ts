@@ -7,7 +7,7 @@
 // ticket's Description follows the Bug Ticket Standard (page 291209218, v5):
 // ten paragraphs in a fixed order, "Steps to Replicate" a numbered list opening
 // with a real URL, Actual before Expected, Fix Version "[Brand] Next", an
-// x.xx-post label, and the assignee chosen by the person (Boaz by default,
+// x.xx-post label, and the assignee chosen by the person (Ophir Oren by default,
 // always asked).
 //
 // Pure functions only — no Jira calls. jira-checker.ts does the reads and the
@@ -141,7 +141,7 @@ export function checkBugEdit(brand: string, e: BugDraftEdit): { problems: string
   if (/^com$/i.test(e.sections.affectedGeo) && ['GC', 'SC', 'SNG'].includes(brand)) {
     problems.push(`${brand}'s .com site is the UK site — Affected GEO should say UK, not COM.`);
   }
-  if (!e.assigneeAccountId) problems.push('No assignee — choose the developer (Boaz by default; the person is always asked).');
+  if (!e.assigneeAccountId) problems.push('No assignee — choose the developer (Ophir Oren by default; the person is always asked).');
   const unset: string[] = [];
   if (!e.fixVersionId) unset.push('Fix Version');
   if (!e.affectsVersionId) unset.push('Affects Version');

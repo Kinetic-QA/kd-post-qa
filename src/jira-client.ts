@@ -270,6 +270,29 @@ export class JiraClient {
     console.log(`[JIRA] Linked ${newIssueKey} ↔ ${originalIssueKey}`);
   }
 
+  // Read-only JQL search. Used only by the JIRA Checker's "Load queue" button,
+  // never on a timer or on page load.
+  async searchTickets(jql: string, maxResults = 50): Promise<Array<{ key: string; summary: string; status: string; projectKey: string }>> {
+    const res = await this.http.get('/search/jql', {
+      params: { jql, maxResults, fields: 'summary,status,project' },
+    });
+    return ((res.data?.issues ?? []) as any[]).map(i => ({
+      key: String(i.key),
+      summary: String(i.fields?.summary ?? ''),
+      status: String(i.fields?.status?.name ?? ''),
+      projectKey: String(i.fields?.project?.key ?? String(i.key).split('-')[0]),
+    }));
+  }
+
+  // The Affects / Fix version NAMES currently on a ticket, for reading a newly
+  // created ticket back and comparing (Bug Ticket Standard: the edit response
+  // does not echo the version fields).
+  async getIssueVersions(issueKey: string): Promise<{ affects: string[]; fix: string[] }> {
+    const res = await this.http.get(`/issue/${issueKey}`, { params: { fields: 'versions,fixVersions' } });
+    const names = (v: unknown) => ((v ?? []) as any[]).map(x => String(x?.name ?? ''));
+    return { affects: names(res.data?.fields?.versions), fix: names(res.data?.fields?.fixVersions) };
+  }
+
   async getProjectVersions(projectKey: string): Promise<Array<{ id: string; name: string; released: boolean; archived: boolean }>> {
     const res = await this.http.get(`/project/${encodeURIComponent(projectKey)}/versions`);
     return (res.data as any[]).map(v => ({ id: String(v.id), name: String(v.name), released: Boolean(v.released), archived: Boolean(v.archived) }));

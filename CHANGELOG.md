@@ -9,6 +9,38 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [Unreleased] - 2026-12-02
+
+### Added
+
+- **The JIRA Checker tab is now a review workspace.** Instead of one box for a ticket key, the tab has a "Tickets to review" list, a "Recent checks" list and a review pane. Pick a ticket, or paste a key or Jira link into the quick check, and the page re-reads the Confluence standards, loads the ticket, runs the check and shows every finding as Passed, Issue found or Unable to verify, with the evidence under each one. The look matches the rest of the QA Test Center (same colours, cards and buttons).
+
+- **A "Load queue" button lists the Ready For QA tickets — only when you click it.** It runs one read-only search (`status = "Ready For QA" ORDER BY updated DESC`) and lists the results. It never opens, checks or changes a ticket on its own. The AGENT-STANDARDS.md Jira rule now records this as the one allowed exception to "never auto-search Jira".
+
+- **When the checker can't decide, it asks you.** A "Decision needed" box appears if the description and the latest comment give different links, if the expected result is missing or says "to follow", if both desktop and mobile are named but only one was checked, or if the market isn't on the recorded Brands list. Your answer is added to the comment's Remarks in plain words. An answer never turns a check into a pass — only running the check again does. "Post comment" stays greyed out, with the reason shown, until every question is answered.
+
+- **Past checks are saved and can be reopened.** Each ticket's runs are kept on your computer (newest first, up to 25 per ticket) so a reload or restart doesn't lose them. They are not committed to git.
+
+- **Posting from the new page is a dry run for now.** "Post comment" writes the exact comment to a local log file and says nothing was sent to Jira. Real posting only switches on when `JIRA_REVIEW_ENABLE_POSTING=1` is set.
+
+- **The old ticket and result sections are tucked under a "Details" heading.** Drafted test cases, bug-ticket drafting, Put On Hold and the evidence gallery are all still there; they just no longer repeat the new page.
+
+- **A mockup of the page is saved in `docs/mockups/`** for reference.
+
+### Changed
+
+- **The checker now runs the automated test without freezing the screen,** and shows what it is doing ("Running the automated meta pixel test…"). Only one check can run at a time; a second one is told to wait.
+
+- **The default assignee for bug tickets is now Ophir, not Boaz,** following the updated Confluence standards. The check list that guards the Jira ticket popup was brought up to date with the current Bug Ticket Standard, Reporting Protocol and Brands pages.
+
+- **After a bug ticket is created, the checker reads the ticket back to confirm the Affects Version is the one you approved,** and warns if Jira stored something different.
+
+### Fixed
+
+- **The checker was testing the wrong website.** The test address for a ticket's brand and market was being handed to the test under a doubled name, so the test ignored it and used the default from the settings file — `qa.slingo.com` — for every brand. A Spin Genie ticket was being checked on Slingo's site. It now tests the right brand and market site. (The same slip is still in the command-line agent, `src/agent.ts`; it was left alone because it is outside the JIRA Checker.)
+
+---
+
 ## [Unreleased] - 2026-11-23
 
 ### Added

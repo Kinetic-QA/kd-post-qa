@@ -1661,13 +1661,15 @@ function updateJiraVersionFields() {
   } else {
     jiraLabelsEl.textContent = '— (the x.xx-post label is for live-site issues)';
   }
+  // The draft states both so the QA PIC can check them (Bug Ticket Standard v6).
+  jiraLabelsEl.textContent += `  ·  footer V: ${jiraSiteVerEl.value.trim()} → Affects Version ${match ? `"${match.name}"` : '(no single match)'}`;
   if (matches.length === 0) jiraLabelsEl.textContent += `  ·  no version containing ${majMin} exists in Jira — set Affects version by hand`;
   else if (matches.length > 1) jiraLabelsEl.textContent += `  ·  ${matches.length} Jira versions match ${majMin} — pick the right Affects version`;
 }
 
 jiraSiteVerEl.addEventListener('input', updateJiraVersionFields);
 
-// ── Assignee: Boaz by default (Bug Ticket Standard), always confirmed in the create step ──
+// ── Assignee: Ophir Oren by default (Bug Ticket Standard v6), always confirmed in the create step ──
 function renderJiraAssignee(d) {
   jiraAssigneeEl.textContent = '';
   const def = d.fields.assignee;
@@ -1870,6 +1872,7 @@ jiraConfirmYesBtn.addEventListener('click', async () => {
       const notes = [];
       if (data.attachFailed.length) notes.push(`These screenshots could not be attached — add them by hand: ${data.attachFailed.join('; ')}.`);
       if (data.unsetFieldsToFlagInRemarks.length) notes.push(`Not set, flag in Remarks / set in Jira: ${data.unsetFieldsToFlagInRemarks.join(', ')}.`);
+      if (data.affectsVersionWarning) notes.push(data.affectsVersionWarning);
       if (data.recordError) notes.push(`The ticket exists, but this page could not save its link to the Triage row (${data.recordError}). Use ${data.ticket.key}.`);
       for (const n of notes) { const q = document.createElement('p'); q.className = 'jira-dryrun-note'; q.textContent = n; jiraResultEl.appendChild(q); }
       loadTriage();
@@ -2856,7 +2859,7 @@ investigateExportBtn.addEventListener('click', () => {
       addField('Priority', priority);
       const assignee = document.createElement('select');
       assignee.dataset.field = 'assigneeAccountId';
-      assignee.appendChild(optionEl('', '— choose the developer (Boaz by default; always asked) —', true));
+      assignee.appendChild(optionEl('', '— choose the developer (Ophir Oren by default; always asked) —', true));
       for (const u of data.options.assigneeOptions) assignee.appendChild(optionEl(u.accountId, u.displayName, false));
       addField('Assignee', assignee);
       const search = document.createElement('input');
@@ -3188,21 +3191,30 @@ investigateExportBtn.addEventListener('click', () => {
     } else {
       videoNote.hidden = true;
     }
+    emit('jira:checked', { data, phase, current });
   }
 
-  loadBtn.addEventListener('click', async () => {
-    const key = keyInput.value.trim().toUpperCase();
+  // The review page (jira-review.js) drives this script: it calls
+  // window.JiraChecker.load/runCheck/commit and listens for the jira:* events
+  // below, so none of the checking logic is duplicated in the new UI.
+  const emit = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail }));
+
+  async function loadTicket(rawKey) {
+    const key = String(rawKey ?? '').trim().toUpperCase();
     if (!key) return;
     hideAll();
     loadBtn.disabled = true;
     loadBtn.textContent = 'Loading...';
+    let loaded = null;
+    let loadError = null;
     try {
       const res = await fetch(`/jira/ticket?key=${encodeURIComponent(key)}`);
       const data = await res.json();
       if (!res.ok) {
-        alert(data.error ?? 'Failed to load ticket');
+        loadError = { key, status: res.status, error: data.error ?? 'Failed to load ticket' };
         return;
       }
+      loaded = data;
 
       ticketCard.hidden = false;
       ticketTitle.textContent = `${data.key} — ${data.summary}`;
@@ -3286,12 +3298,14 @@ investigateExportBtn.addEventListener('click', () => {
         contentMismatchNote.hidden = true;
       }
     } catch (e) {
-      alert(`Could not reach the server: ${e}`);
+      loadError = { key, status: 0, error: `Could not reach the server: ${e}` };
     } finally {
       loadBtn.disabled = false;
-      loadBtn.textContent = 'Load Ticket';
+      loadBtn.textContent = 'Load ticket';
+      if (loadError) emit('jira:loaderror', loadError);
+      else if (loaded) emit('jira:loaded', { data: loaded, current });
     }
-  });
+  }
 
   holdBtn.addEventListener('click', async () => {
     if (!current?.key || !current?.comment) return;
@@ -3323,6 +3337,8 @@ investigateExportBtn.addEventListener('click', () => {
     resultCard.hidden = true;
     checkBtn.disabled = true;
     checkBtn.textContent = 'Running...';
+    emit('jira:checkstart', { key: current.key, kind: 'check' });
+    let failure = null;
     try {
       const res = await fetch('/jira/check', {
         method: 'POST',
@@ -3331,15 +3347,16 @@ investigateExportBtn.addEventListener('click', () => {
       });
       const data = await res.json();
       if (!res.ok) {
-        alert(data.error ?? 'Check failed');
+        failure = data.error ?? 'Check failed';
         return;
       }
       renderCheckResult(data, current.phase);
     } catch (e) {
-      alert(`Could not reach the server: ${e}`);
+      failure = `Could not reach the server: ${e}`;
     } finally {
       checkBtn.disabled = false;
       checkBtn.textContent = '▶ Check';
+      if (failure) emit('jira:checkerror', { key: current?.key, error: failure });
     }
   });
 
@@ -3347,6 +3364,8 @@ investigateExportBtn.addEventListener('click', () => {
     resultCard.hidden = true;
     btn.disabled = true;
     btn.textContent = 'Comparing...';
+    emit('jira:checkstart', { key: payload.key, kind: 'compare' });
+    let failure = null;
     try {
       const res = await fetch('/jira/compare', {
         method: 'POST',
@@ -3355,15 +3374,16 @@ investigateExportBtn.addEventListener('click', () => {
       });
       const data = await res.json();
       if (!res.ok) {
-        alert(data.error ?? 'Compare failed');
+        failure = data.error ?? 'Compare failed';
         return;
       }
       renderCheckResult(data, payload.phase);
     } catch (e) {
-      alert(`Could not reach the server: ${e}`);
+      failure = `Could not reach the server: ${e}`;
     } finally {
       btn.disabled = false;
       btn.textContent = idleLabel;
+      if (failure) emit('jira:checkerror', { key: payload.key, error: failure });
     }
   }
 
@@ -3438,6 +3458,7 @@ investigateExportBtn.addEventListener('click', () => {
       if (data.tickets?.length) msg += `\n\nNew bug ticket(s): ${data.tickets.map(t => t.key).join(', ')}`;
       if (data.warnings?.length) msg += `\n\nWarnings:\n${data.warnings.join('\n')}`;
       outcomeText.textContent = msg;
+      emit('jira:committed', { key: current.key, message: msg, data });
     } catch (e) {
       alert(`Could not reach the server: ${e}`);
     } finally {
@@ -3445,4 +3466,16 @@ investigateExportBtn.addEventListener('click', () => {
       commitBtn.textContent = 'Commit — Post Comment & Update Status';
     }
   });
+
+  window.JiraChecker = {
+    load: loadTicket,
+    // Runs whichever check suits the loaded ticket (functional spec or visual compare).
+    runCheck() {
+      if (!current?.key) return false;
+      (current.kind === 'visual' ? compareBtn : checkBtn).click();
+      return true;
+    },
+    commit() { commitBtn.click(); },
+    getCurrent: () => current,
+  };
 })();

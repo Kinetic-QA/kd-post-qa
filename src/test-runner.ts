@@ -1,4 +1,4 @@
-import { spawnSync } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -162,4 +162,67 @@ export function runPlaywrightTest(testType: string, testFile: string): TestRunRe
   }
 
   return { success, testType, testFile, durationMs, ...out };
+}
+
+// Same run as runPlaywrightTest, but without blocking the server: the JIRA
+// Checker page polls for progress while a check runs, and a blocking spawn
+// would freeze every other request (including that progress poll) for up to
+// five minutes. runPlaywrightTest itself is left exactly as it was — the CLI
+// agent still uses it.
+export function runPlaywrightTestAsync(
+  testType: string,
+  testFile: string,
+  onProgress?: (text: string) => void,
+): Promise<TestRunResult> {
+  const brand = process.env.TEST_BRAND ?? 'SC';
+  const geos = process.env.TEST_GEOS
+    ?.split(',').map(g => g.trim()).filter(Boolean) ?? [process.env.TEST_GEO ?? 'UK'];
+  const dateStr = localDateToken();
+  const reportRoot = geos.length === 1
+    ? path.join('Test Reports', brand, geos[0], dateStr)
+    : path.join('Test Reports', brand, `_combined-${geos.join('-')}`, dateStr);
+  const runToken = localTimeToken();
+  const runDir = path.join(process.cwd(), reportRoot, `run-${runToken}`, 'test-results');
+  const resultsPath = path.join(runDir, 'results.json');
+
+  if (fs.existsSync(resultsPath)) fs.unlinkSync(resultsPath);
+  fs.mkdirSync(runDir, { recursive: true });
+
+  const start = Date.now();
+  return new Promise<TestRunResult>(resolve => {
+    let stderr = '';
+    let settled = false;
+    const proc = spawn('npx', ['playwright', 'test', testFile], {
+      cwd: process.cwd(),
+      env: { ...process.env, PW_RUN_TOKEN: runToken, CI: 'true' },
+      shell: true,
+    });
+    const timer = setTimeout(() => { if (!settled) proc.kill(); }, 300_000);
+    proc.stdout?.on('data', (chunk: Buffer) => {
+      const line = chunk.toString().split('\n').map(l => l.trim()).filter(Boolean).pop();
+      if (line && onProgress) onProgress(line.replace(/\x1B\[[0-9;]*m/g, '').slice(0, 160));
+    });
+    proc.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+    const finish = (status: number | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const success = status === 0;
+      const out = { passed: 0, failed: 0, skipped: 0, errors: [] as string[], screenshotPaths: [] as string[], videoPaths: [] as string[] };
+      if (fs.existsSync(resultsPath)) {
+        try { walkSuites(JSON.parse(fs.readFileSync(resultsPath, 'utf-8')).suites || [], out); } catch { /* malformed results.json — use fallback */ }
+      }
+      if (out.passed === 0 && out.failed === 0 && out.skipped === 0) {
+        if (success) out.passed = 1;
+        else {
+          out.failed = 1;
+          const msg = stderr.substring(0, 400).trim();
+          if (msg) out.errors.push(msg);
+        }
+      }
+      resolve({ success, testType, testFile, durationMs: Date.now() - start, ...out });
+    };
+    proc.on('error', err => { stderr += String(err); finish(1); });
+    proc.on('close', code => finish(code));
+  });
 }

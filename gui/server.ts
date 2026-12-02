@@ -38,6 +38,7 @@ const { pruneOldRuns } = require('../helpers/prune-old-runs.cjs') as {
 };
 const { localTimeToken, localTimestampToken, localDateToken } = require('../helpers/run-token.cjs') as { localTimeToken: (d?: Date) => string; localTimestampToken: (d?: Date) => string; localDateToken: (d?: Date) => string };
 import { registerJiraCheckerRoutes } from './jira-checker';
+import { registerJiraReviewRoutes } from './jira-review';
 import { registerJiraTicketRoutes, findingEnvironment, pageSnapshotExcerpt, detectBlockedPage, Finding } from './jira-ticket';
 import { plainError } from './plain-error';
 import { gatherFailureFacts } from './failure-facts';
@@ -2514,6 +2515,7 @@ app.post('/run/:id/stop', (req, res) => {
 });
 
 registerJiraCheckerRoutes(app);
+registerJiraReviewRoutes(app);
 
 app.listen(PORT, () => {
   console.log(`GUI running at http://localhost:${PORT}`);
