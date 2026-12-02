@@ -455,22 +455,56 @@
 
     <div id="tab-jira" class="tab-panel">
 
-      <section class="card">
-        <div class="card-header">
-          <span class="icon">&#127917;</span>
-          <h2>Load Ticket</h2>
-        </div>
-        <div class="form-grid">
-          <div class="field">
-            <label for="jira-key-input">JIRA Ticket Key</label>
-            <input type="text" id="jira-key-input" placeholder="e.g. SC-913" />
+      <!-- Review workspace: quick check, ticket list, review panel. The cards
+           below it (ticket details, result, outcome) are the existing checker
+           sections and keep their ids; jira-review.js drives them. -->
+      <div class="jr" id="jr-root">
+        <div class="card jr-top">
+        <div class="jr-heading">
+          <div>
+            <h2>Jira review workspace</h2>
+            <p>Choose a ticket. Review the findings. Decide what needs attention.</p>
           </div>
+          <span id="jr-mode-badge" class="jr-badge" title="Whether Post comment sends to Jira"></span>
         </div>
-        <div class="run-actions">
-          <button id="jira-load-btn" class="run-btn">Load Ticket</button>
-        </div>
-      </section>
 
+        <div id="jr-standards" class="jr-note" role="status" hidden></div>
+
+        <label class="jr-label" for="jira-key-input">Quick check &mdash; ticket key or link</label>
+        <form class="jr-search" id="jr-search-form" novalidate>
+          <input type="text" id="jira-key-input" placeholder="e.g. SC-1023 or paste a Jira link" autocomplete="off" aria-describedby="jr-search-error" />
+          <button id="jira-load-btn" class="jr-primary" type="submit">Load ticket</button>
+        </form>
+        <div id="jr-search-error" class="jr-error" role="alert"></div>
+
+        </div>
+
+        <div class="jr-grid">
+          <aside class="jr-pane" aria-label="Tickets">
+            <div class="jr-panehead">
+              <div class="jr-panehead-row">
+                <h3>Tickets to review</h3>
+                <button id="jr-load-queue" class="jr-secondary" type="button">Load queue</button>
+              </div>
+              <select id="jr-filter" aria-label="Filter tickets">
+                <option value="all">All</option>
+                <option value="attention">Needs attention</option>
+                <option value="passed">Checks passed</option>
+              </select>
+            </div>
+            <div id="jr-list" aria-live="polite"></div>
+            <div class="jr-recent">
+              <h4>Recent checks</h4>
+              <div id="jr-recent-list"></div>
+            </div>
+          </aside>
+          <section class="jr-pane jr-detail" id="jr-detail" aria-live="polite" aria-label="Review"></section>
+        </div>
+        <div class="jr-foot" id="jr-foot" aria-live="polite"></div>
+      </div>
+
+      <details id="jr-legacy" class="jr-legacy" hidden>
+        <summary>Details &mdash; drafted test cases, bug tickets, put on hold, evidence</summary>
       <section id="jira-ticket-card" class="card" hidden>
         <div class="card-header">
           <span class="icon">&#128203;</span>
@@ -562,6 +596,8 @@
         </div>
       </section>
 
+      </details>
+
       <section id="jira-commit-outcome" class="card" hidden>
         <div class="card-header">
           <span class="icon">&#9989;</span>
@@ -646,5 +682,7 @@
   </div>
 
   <script src="app.js"></script>
+  <script src="jira-review-logic.js"></script>
+  <script src="jira-review.js"></script>
 </body>
 </html>

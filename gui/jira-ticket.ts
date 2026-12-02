@@ -20,13 +20,15 @@ import { BRAND_URLS } from '../helpers/brand-urls';
 import { JiraClient } from '../src/jira-client';
 import { getConfluencePageText, getConfluencePageVersion } from '../src/confluence-client';
 import { MODEL } from './visual-compare';
+import { verifyAffectsVersion } from './jira-checker-support';
 
 // Who a new ticket can be assigned to, looked up in Jira by name (never a
 // guessed account id). Rosters per the Confluence "Team & Resource Directory"
 // (Projects and QA / Product and R&D) and the people on recent Jira bugs: the QA
 // team and the three developers. The person running the GUI (the Jira token's
-// owner) is listed first; Boaz is the default (Bug Ticket Standard, Protocol
-// §4.9 step 12). The owner is only the fallback when Boaz can't be found in Jira.
+// owner) is listed first; Ophir Oren is the default developer (Bug Ticket
+// Standard v6, Protocol §4.9 step 12, changed 2026-12-01 from Boaz). The owner is
+// only the fallback when Ophir can't be found in Jira.
 // The confirm step names the assignee before anything is created, so the person
 // is always asked.
 const ASSIGNEE_LOOKUP: Array<{ name: string; role: 'QA' | 'Dev' }> = [
@@ -34,7 +36,7 @@ const ASSIGNEE_LOOKUP: Array<{ name: string; role: 'QA' | 'Dev' }> = [
   { name: 'Edward', role: 'QA' },
   { name: 'Kristel', role: 'QA' },
   { name: 'Reyn', role: 'QA' },
-  { name: 'Boaz', role: 'Dev' },
+  { name: 'Ophir', role: 'Dev' },
   { name: 'Oleg', role: 'Dev' },
   { name: 'Gerline', role: 'Dev' },
 ];
@@ -254,18 +256,21 @@ const STANDARDS_MAX_CHARS = 60000;
 // THEN bump the version number here (and the date). Never bump it without
 // re-reading — that would just silence the warning.
 //
-// Settled by the QA PIC (Bug Ticket Standard v5, Protocol §4.9 step 12): Boaz
-// by default, and the person is always asked. This supersedes the earlier
-// "created under the person running the GUI" default (2026-10-08).
+// Settled by the QA PIC (Bug Ticket Standard v6, Protocol §4.9 step 12, the
+// 2026-12-01 pack): Ophir Oren by default, and the person is always asked. This
+// replaced Boaz (v5) and, before that, "created under the person running the
+// GUI" (2026-10-08). Also in v6: the draft states the footer version and the
+// Affects Version it maps to, and after creation the ticket is read back and the
+// Affects Version compared again (see verifyAffectsVersion).
 // Still open on the QA PIC's side (not decided by this code, re-check when
 // these pages change): Actual-vs-Expected order (the Protocol contradicts
 // itself; this file uses Actual first, as the Bug Ticket Standard does).
 export const CHECKS_WRITTEN_AGAINST = {
-  asOf: '2026-10-19',
+  asOf: '2026-12-02',
   pages: [
-    { id: BUG_STANDARD_PAGE_ID, title: 'Bug Ticket Standard', version: 5 },
-    { id: PROTOCOL_PAGE_ID, title: 'QA Reporting Protocols & Guidelines 2026', version: 5 },
-    { id: '281870363', title: 'Kinetic Digital — Brands & GEO Mapping', version: 2 }, // basis of the COM-vs-UK rule
+    { id: BUG_STANDARD_PAGE_ID, title: 'Bug Ticket Standard', version: 6 },
+    { id: PROTOCOL_PAGE_ID, title: 'QA Reporting Protocols & Guidelines 2026', version: 7 },
+    { id: '281870363', title: 'Kinetic Digital — Brands & GEO Mapping', version: 3 }, // basis of the COM-vs-UK rule
   ],
 };
 
@@ -410,8 +415,8 @@ export function registerJiraTicketRoutes(app: Express, deps: Deps): void {
       const mine = at >= 0 ? assigneeOptions.splice(at, 1)[0] : { ...jiraLookups.me, role: 'QA' as const };
       assigneeOptions.unshift(mine);
     }
-    // Boaz by default; the token's owner only if Boaz isn't a single Jira match.
-    const defaultAssignee = assigneeOptions.find(o => o.role === 'Dev' && /boaz/i.test(o.displayName)) ?? jiraLookups.me;
+    // Ophir Oren by default; the token's owner only if Ophir isn't a single Jira match.
+    const defaultAssignee = assigneeOptions.find(o => o.role === 'Dev' && /ophir/i.test(o.displayName)) ?? jiraLookups.me;
     if (jiraLookups.error) flags.push(`Could not read Jira (${jiraLookups.error}) — project, priority, versions and assignee below are unconfirmed.`);
     else if (!jiraLookups.fields) flags.push(`Jira space ${project.key} has no "Bug" work type.`);
 
@@ -713,6 +718,11 @@ Rules:
       }
     }
 
+    // Bug Ticket Standard v6: read the ticket back and compare its Affects
+    // Version with the one that was approved — a mismatch is reported, never left.
+    const approvedAffectsId = ((fields as { versions?: Array<{ id: string }> }).versions ?? [])[0]?.id ?? '';
+    const affectsVersionWarning = await verifyAffectsVersion(jira, project.key, created.key, approvedAffectsId);
+
     res.json({
       created: true,
       ticket: created,
@@ -720,6 +730,7 @@ Rules:
       attached,
       attachFailed,
       unsetFieldsToFlagInRemarks: unset,
+      affectsVersionWarning,
       recordError,
     });
   });

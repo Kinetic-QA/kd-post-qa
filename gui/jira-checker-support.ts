@@ -4,7 +4,7 @@
 // Pure functions, no Jira calls — jira-checker.ts fetches, this interprets.
 import * as fs from 'fs';
 import * as path from 'path';
-import type { JiraComment } from '../src/jira-client';
+import type { JiraClient, JiraComment } from '../src/jira-client';
 import { commentDate } from '../src/jira-comment';
 import type { CheckPhase } from '../src/jira-comment';
 
@@ -224,5 +224,22 @@ export function passedTestTitles(brand: string | undefined, geo: string | undefi
     return titles;
   } catch {
     return [];
+  }
+}
+
+// Reads a newly created ticket back and compares its Affects Version with the
+// version that was approved (by id → name). Returns a plain warning when they
+// differ or can't be read; null when they match or none was chosen (a blank
+// choice is already flagged in the draft).
+export async function verifyAffectsVersion(jira: JiraClient, projectKey: string, ticketKey: string, wantedId: string): Promise<string | null> {
+  if (!wantedId) return null;
+  try {
+    const [versions, actual] = await Promise.all([jira.getProjectVersions(projectKey), jira.getIssueVersions(ticketKey)]);
+    const wanted = versions.find(v => v.id === wantedId)?.name;
+    if (!wanted) return `${ticketKey}: the approved Affects Version could not be found in ${projectKey}, so it was not compared — check it in Jira.`;
+    if (actual.affects.length === 1 && actual.affects[0] === wanted) return null;
+    return `${ticketKey}: Affects Version mismatch — approved "${wanted}", Jira shows ${actual.affects.length ? actual.affects.map(a => `"${a}"`).join(', ') : 'none'}. Correct it in Jira.`;
+  } catch (e) {
+    return `${ticketKey}: could not read the Affects Version back to compare it (${e instanceof Error ? e.message : String(e)}) — check it in Jira.`;
   }
 }

@@ -51,3 +51,6 @@ dashboard/public/data.json
 dashboard/public/history.json
 dashboard/public/reports/
 dashboard/.netlify-site.json
+
+### Local-only saved JIRA Checker review runs (ticket content) — not part of repo history ###
+data/

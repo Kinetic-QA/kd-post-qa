@@ -16,7 +16,8 @@ import * as os from 'os';
 import { JiraClient, JiraComment } from '../src/jira-client';
 import { parseTestType } from '../src/requirements-parser';
 import { interpretTicket, normalizeEvidencePlan, splitOutOfScope, VisualCheckKind, DraftedTestCase, EvidenceTarget } from '../src/ticket-interpreter';
-import { resolveTestFile, runPlaywrightTest, SUPPORTED_TEST_TYPES, TestRunResult } from '../src/test-runner';
+import { resolveTestFile, runPlaywrightTestAsync, SUPPORTED_TEST_TYPES, TestRunResult } from '../src/test-runner';
+import { buildDecisions, detectPlatforms, ReviewPlatform } from './jira-review-support';
 import { getQAUrl, getLiveUrl, getBrandEntry, resolveBrandFromProjectKey } from '../helpers/brand-urls';
 import {
   buildCommentAdf, commentPreviewText, adfDocToPreviewText,
@@ -27,7 +28,7 @@ import {
 } from '../src/jira-comment';
 import {
   parseQaComments, findSamePassComment, detectRetest, buildReadiness,
-  RetestInfo, ReadinessItem, passedTestTitles,
+  RetestInfo, ReadinessItem, passedTestTitles, verifyAffectsVersion,
 } from './jira-checker-support';
 import {
   draftBugTickets, normaliseBugEdit, checkBugEdit, buildBugFields,
@@ -192,6 +193,9 @@ interface SessionExtras {
   evidencePlan?: (EvidenceTarget | null)[];
   bulletEvidence?: BulletEvidence[];
   remarks?: string[];
+  // Plain factual notes from the JIRA Checker review page (a question the
+  // person answered, for example) — added to Remarks, never to findings.
+  reviewRemarks?: string[];
   retest?: RetestContext;
   // New bug tickets already created for this pass, by draft id — a retry after
   // a partial failure never files a duplicate.
@@ -383,7 +387,7 @@ function platformLabel(s: CheckSession): string | undefined {
 
 function sessionCtx(s: CheckSession, docUrls?: string[][]): CommentContext {
   return {
-    geo: s.geo, scopePages: s.scopePages, remarks: s.remarks, retest: s.retest,
+    geo: s.geo, scopePages: s.scopePages, remarks: [...(s.remarks ?? []), ...(s.reviewRemarks ?? [])], retest: s.retest,
     documentation: bulletDocs(s, docUrls), platform: platformLabel(s),
   };
 }
@@ -412,6 +416,35 @@ function scopePagesFromBody(body: unknown): string[] {
 // running GUI process. Screenshot paths/buffers are server-local, so they
 // never need to round-trip through the browser between these two steps.
 const checkSessions = new Map<string, CheckSession>();
+
+// What the review page shows while a check runs, and the one-check-at-a-time
+// guard: a check sets process-wide TEST_* variables for the spawned test, so
+// two overlapping checks could run against the wrong site.
+const checkProgress = new Map<string, { step: string; text: string; startedAt: number; done: boolean }>();
+let checkRunningFor: string | null = null;
+
+export function getCheckProgress(key: string) {
+  return checkProgress.get(key) ?? null;
+}
+
+function setProgress(key: string, step: string, text: string, done = false): void {
+  const prev = checkProgress.get(key);
+  checkProgress.set(key, { step, text, startedAt: prev?.startedAt ?? Date.now(), done });
+}
+
+// Adds the person's answers to the pending comment's Remarks and returns the
+// refreshed preview, or null when there is no pending check for this ticket.
+export function setReviewRemarks(key: string, notes: string[]): string | null {
+  const session = checkSessions.get(key);
+  if (!session) return null;
+  session.reviewRemarks = notes.map(n => n.trim()).filter(Boolean);
+  return sessionPreview(session);
+}
+
+export function getSessionPreview(key: string): string | null {
+  const session = checkSessions.get(key);
+  return session ? sessionPreview(session) : null;
+}
 
 // jira.uploadAttachment() takes a file path, not a buffer — visual-compare's
 // screenshots live only in memory (captureFullPageScreenshot returns a
@@ -590,9 +623,29 @@ export function registerJiraCheckerRoutes(app: Express): void {
       });
     }
     // Everything the Checker adds on top of the basic ticket facts.
+    // Questions the checker cannot settle on its own — the review page shows
+    // them as "Decision needed" (rules in jira-review-support.ts).
+    const willRunFunctional = Boolean(testType && resolveTestFile(testType));
+    const requiredPlatforms = detectPlatforms([ticket.description, ...testCases.map(tc => tc.platform ?? '')].join('\n'));
+    const checkedPlatforms: ReviewPlatform[] = willRunFunctional ? ['desktop', 'mobile'] : ['desktop'];
+    const qaIds = new Set(qaComments.map(q => q.id));
+    const decisions = buildDecisions({
+      description: ticket.description,
+      comments: comments.map(c => ({ id: c.id, author: c.authorName, created: c.created, text: c.bodyText, isQa: qaIds.has(c.id) })),
+      brand: resolvedBrand ?? undefined,
+      geo: params.GEO,
+      marketRecorded: resolvedBrand && params.GEO ? getBrandEntry(resolvedBrand, params.GEO) !== null : true,
+      requiredPlatforms,
+      checkedPlatforms,
+      hasCheckableStatements: checkItems.length > 0,
+    });
     const extra = () => ({
       ...priors,
       readiness,
+      decisions,
+      requiredPlatforms,
+      checkedPlatforms,
+      description: ticket.description,
       retest,
       samePass: samePass ? { id: samePass.id, created: samePass.created, header: samePass.header } : null,
     });
@@ -750,7 +803,7 @@ export function registerJiraCheckerRoutes(app: Express): void {
   }));
 
   // ── Run the real Playwright spec mapped to this test type ─────────────────
-  app.post('/jira/check', wrapAsync(async (req, res) => {
+  const handleCheck = async (req: Request, res: Response): Promise<void> => {
     // Reset per-request so a ticket lacking BRAND/GEO/tag params can never
     // silently inherit a PREVIOUS ticket's env vars — this process is
     // long-running and these are read by the spawned Playwright test, so a
@@ -789,18 +842,23 @@ export function registerJiraCheckerRoutes(app: Express): void {
       }
     }
     for (const [k, v] of Object.entries(params ?? {})) {
-      process.env[`QA_${k}`] = String(v);
+      // QA_BASE_URL is already prefixed; adding QA_ again made the spec miss it
+      // and fall back to the .env default (qa.slingo.com) for every brand.
+      process.env[k.startsWith('QA_') ? k : `QA_${k}`] = String(v);
     }
 
     let testResult: CheckedRun;
     try {
       const startedAt = Date.now();
-      testResult = runPlaywrightTest(testType, testFile);
+      setProgress(key, 'test', `Running the automated ${testType} test on ${params?.BRAND ?? ''} ${params?.GEO ?? ''}…`.replace(/\s+/g, ' '));
+      testResult = await runPlaywrightTestAsync(testType, testFile, line => setProgress(key, 'test', `Automated test: ${line}`));
       testResult.passedTests = passedTestTitles(process.env.TEST_BRAND, process.env.TEST_GEO, startedAt);
     } catch (e) {
+      setProgress(key, 'failed', `The test runner failed: ${getErrorMessage(e)}`, true);
       res.status(500).json({ error: `Test runner failed: ${getErrorMessage(e)}` });
       return;
     }
+    setProgress(key, 'evidence', 'Test finished — capturing screenshots for the comment…');
 
     const session: PlaywrightCheckSession = {
       kind: 'playwright', testType, testFile, checkItems: checkItems ?? [], scopePages: scopePagesFromBody(req.body),
@@ -861,7 +919,25 @@ export function registerJiraCheckerRoutes(app: Express): void {
       evidenceWarnings: [...captureWarnings, ...evidence.warnings],
       videoFilenames,
       preview: sessionPreview(session),
+      // Desktop and mobile projects both run for every GEO (playwright.config.ts).
+      platformsChecked: ['desktop', 'mobile'] as ReviewPlatform[],
     });
+    setProgress(key, 'done', 'Check complete.', true);
+  };
+  app.post('/jira/check', wrapAsync(async (req, res) => {
+    const key = extractIssueKey(String(req.body?.key ?? ''));
+    if (checkRunningFor) {
+      res.status(409).json({ error: `A check is already running for ${checkRunningFor}. Wait for it to finish, then try again.` });
+      return;
+    }
+    checkRunningFor = key || '(unknown)';
+    if (key) checkProgress.set(key, { step: 'start', text: 'Starting the check…', startedAt: Date.now(), done: false });
+    try {
+      await handleCheck(req, res);
+    } finally {
+      checkRunningFor = null;
+      if (key) { const p = checkProgress.get(key); if (p && !p.done) setProgress(key, 'done', 'Check finished.', true); }
+    }
   }));
 
   // ── Run an AI-assisted visual check — kind depends on the ticket ──────────
@@ -917,6 +993,7 @@ export function registerJiraCheckerRoutes(app: Express): void {
         breakdown: result.breakdown,
         screenshots: evidence.images.map(img => ({ filename: img.filename, dataUri: `data:image/png;base64,${img.buffer.toString('base64')}` })),
         evidenceWarnings: evidence.warnings,
+        platformsChecked: ['desktop'] as ReviewPlatform[],
         preview: sessionPreview(session),
       });
       return;
@@ -977,6 +1054,7 @@ export function registerJiraCheckerRoutes(app: Express): void {
         ...evidence.images.map(img => ({ filename: img.filename, dataUri: `data:image/png;base64,${img.buffer.toString('base64')}` })),
       ],
       evidenceWarnings: evidence.warnings,
+      platformsChecked: ['desktop'] as ReviewPlatform[],
       preview: sessionPreview(session),
     });
   }));
@@ -1051,7 +1129,9 @@ export function registerJiraCheckerRoutes(app: Express): void {
     });
 
     const flags: string[] = [];
-    const ASSIGNEES = ['Boaz', 'Oleg', 'Gerline'];
+    // Ophir Oren is the default developer (Bug Ticket Standard v6, Protocol §4.9
+    // step 12) and the person is always asked; the others stay as options.
+    const ASSIGNEES = ['Ophir', 'Oleg', 'Gerline'];
     try {
       const [versions, fields, nameMatches] = await Promise.all([
         jira.getProjectVersions(ticket.projectKey),
@@ -1179,6 +1259,11 @@ export function registerJiraCheckerRoutes(app: Express): void {
           session.createdTickets[t.id] = created;
           const entry: typeof createdNow[number] = { id: t.id, ...created, attachFailed: [] };
           try { await jira.linkIssues(created.key, key); } catch (e) { entry.linkError = getErrorMessage(e); }
+          // Bug Ticket Standard v6: read the new ticket back and compare its
+          // Affects Version with the one that was approved — a mismatch is
+          // reported, never left.
+          const versionWarning = await verifyAffectsVersion(jira, originalProject, created.key, t.edit.affectsVersionId);
+          if (versionWarning) warnings.push(versionWarning);
           entry.attachFailed = await attachSessionEvidence(jira, created.key, session);
           createdNow.push(entry);
         } catch (e) {
@@ -1278,7 +1363,7 @@ export function registerJiraCheckerRoutes(app: Express): void {
       finalTransition = success ? TRANSITION_APPROVED : TRANSITION_REOPENED;
       finalStatusLabel = success ? 'Approved' : 'Reopened';
       if (!success) {
-        warnings.push('Pre-check FAILED — ticket is now Reopened. Assign it to the developer (Boaz by default; confirm with the QA PIC first) — not yet automated.');
+        warnings.push('Pre-check FAILED — ticket is now Reopened. Assign it to the developer (Ophir Oren by default; always ask the QA PIC first) — not yet automated.');
       }
     }
 

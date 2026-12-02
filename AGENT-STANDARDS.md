@@ -111,6 +111,10 @@ starting GEO #2. Never auto-proceed to the next GEO.
 - Never auto-search Jira for tickets (e.g. "Ready for QA") to work on. Always
   wait for a human to supply the specific ticket key. Full control over
   which tickets get touched stays with the person driving the session.
+- One exception: the JIRA Checker's **Load queue** button may run a read-only
+  search for "Ready For QA" tickets, but only when a person clicks it, and it
+  only lists them. It never loads, checks or changes a ticket on its own; the
+  person still picks each ticket. It must never write to Jira.
 
 ## 6. Known Intentional Behaviors (not bugs — don't re-flag)
 

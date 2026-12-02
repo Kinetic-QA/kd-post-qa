@@ -1,0 +1,213 @@
+// JIRA Checker review page — the page's decisions, as plain functions with no
+// DOM and no network. The browser loads this file as window.JiraReviewLogic;
+// the unit tests load the same file with require().
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.JiraReviewLogic = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  var KEY_RE = /\b([A-Za-z][A-Za-z0-9]+-\d+)\b/;
+  var STRICT_KEY_RE = /^[A-Z][A-Z0-9]+-\d+$/;
+
+  // A ticket key ("SC-1023", "sc-1023") or any Jira link that contains one.
+  function extractKey(input) {
+    var text = String(input == null ? '' : input).trim();
+    if (!text) return { error: 'Enter a ticket key such as SC-1023, or paste a Jira link.' };
+    var m = KEY_RE.exec(text);
+    var key = m ? m[1].toUpperCase() : '';
+    if (!key || !STRICT_KEY_RE.test(key)) {
+      return { error: '"' + text.slice(0, 60) + '" does not contain a ticket key like SC-1023.' };
+    }
+    // Plain text that is not a key or a link ("hello SC-1") is not accepted.
+    var isLink = /^https?:\/\//i.test(text) || /atlassian\.net/i.test(text);
+    var isBareKey = STRICT_KEY_RE.test(text.toUpperCase());
+    if (!isLink && !isBareKey) {
+      return { error: 'Enter just the ticket key (for example SC-1023) or a Jira link.' };
+    }
+    return { key: key };
+  }
+
+  var STATUS_LABEL = { passed: 'Passed', issue: 'Issue found', unable: 'Unable to verify' };
+
+  function summarizeFindings(findings) {
+    var n = { issue: 0, unable: 0, passed: 0 };
+    (findings || []).forEach(function (f) { if (n[f.status] != null) n[f.status]++; });
+    var parts = [];
+    if (n.issue) parts.push(n.issue + (n.issue === 1 ? ' issue' : ' issues'));
+    if (n.unable) parts.push(n.unable + ' unable to verify');
+    if (n.passed) parts.push(n.passed + ' passed');
+    return parts.length ? parts.join(' · ') : 'No findings';
+  }
+
+  // "attention" when anything is not a clean pass; "passed" when every finding passed.
+  function outcomeOf(findings) {
+    if (!findings || findings.length === 0) return 'attention';
+    return findings.every(function (f) { return f.status === 'passed'; }) ? 'passed' : 'attention';
+  }
+
+  // The shown phase: a re-test of a ticket on the live site is a "live re-test".
+  function phaseLabel(phase, retest) {
+    if (retest && phase === 'post-check') return 'live re-test';
+    if (retest && phase === 'pre-check') return 'pre-check re-test';
+    return phase === 'post-check' ? 'post-check' : 'pre-check';
+  }
+
+  var CRITERIA_LABEL = /to follow/i;
+
+  // Findings for one run. Pass/fail comes from the check; anything the checker
+  // could not verify is "Unable to verify". A person's answer never turns a
+  // finding into a pass — only a re-run does.
+  function buildFindings(input) {
+    var ticket = input.ticket || {};
+    var check = input.check || null;
+    var decisions = input.decisions || [];
+    var out = [];
+
+    if (check) {
+      var items = (input.checkItems || []).join('; ');
+      var bits = [];
+      if (typeof check.passed === 'number') bits.push(check.passed + ' passed');
+      if (check.failed) bits.push(check.failed + ' failed');
+      if (check.skipped) bits.push(check.skipped + ' skipped');
+      var observed = bits.join(', ') || (check.automatedSuccess ? 'No failures' : 'The check did not pass');
+      if (!check.automatedSuccess && check.errors && check.errors[0]) observed += ' — ' + String(check.errors[0]).slice(0, 220);
+      out.push({
+        id: 'automated-check',
+        status: check.automatedSuccess ? 'passed' : 'issue',
+        title: input.checkTitle || 'Automated check',
+        expected: items || undefined,
+        observed: observed,
+        evidence: (check.screenshots || []).map(function (s) { return s.filename; }),
+      });
+      if (check.retest && check.retest.flagged) {
+        check.retest.flagged.forEach(function (issue, i) {
+          var fixed = check.retest.fixed && check.retest.fixed[i] === true;
+          out.push({
+            id: 'retest-' + i,
+            status: fixed ? 'passed' : 'issue',
+            title: 'Re-test: ' + String(issue).slice(0, 120),
+            expected: 'The flagged issue is fixed',
+            observed: fixed ? 'Marked as fixed' : 'Not yet marked as fixed',
+            evidence: [],
+          });
+        });
+      }
+    }
+
+    (ticket.readiness || []).forEach(function (r, i) {
+      if (r.level === 'ok') return;
+      out.push({
+        id: CRITERIA_LABEL.test(r.label) ? 'readiness-criteria' : 'readiness-' + i,
+        status: 'unable',
+        title: r.label,
+        expected: 'Required: ' + r.label,
+        observed: 'Current evidence: ' + r.detail,
+        evidence: [],
+      });
+    });
+
+    // Every decision points at findings; make sure those findings exist.
+    decisions.forEach(function (d) {
+      (d.affectsFindingIds || []).forEach(function (fid) {
+        if (out.some(function (f) { return f.id === fid; })) return;
+        var title = fid === 'platform-coverage' ? 'Both platforms checked'
+          : fid === 'readiness-criteria' ? 'Expected result is complete'
+          : fid;
+        out.push({
+          id: fid,
+          status: 'unable',
+          title: title,
+          expected: 'Required: ' + d.question,
+          observed: 'Current evidence: ' + String(d.why || '').split('\n')[0],
+          evidence: [],
+        });
+      });
+    });
+
+    return out;
+  }
+
+  // After an answer, re-running the check replaces only the findings that
+  // answer affects; every other finding keeps its earlier result.
+  function mergeFindings(previous, fresh, affectedIds) {
+    var affected = {};
+    (affectedIds || []).forEach(function (id) { affected[id] = true; });
+    var out = previous.map(function (f) {
+      if (!affected[f.id]) return f;
+      var replacement = fresh.filter(function (n) { return n.id === f.id; })[0];
+      return replacement || f;
+    });
+    fresh.forEach(function (n) {
+      if (!out.some(function (f) { return f.id === n.id; })) out.push(n);
+    });
+    return out;
+  }
+
+  // An answer must be one of the options, or a non-blank typed answer, or "leave unresolved".
+  function validateAnswer(choice, text) {
+    if (!choice) return 'Select an option, or choose "Type my own answer" and enter your answer.';
+    if (choice === 'custom' && !String(text || '').trim()) {
+      return 'Select an option, or choose "Type my own answer" and enter your answer.';
+    }
+    return null;
+  }
+
+  function answerValue(choice, text) {
+    if (choice === 'unresolved') return 'Clarification still required';
+    if (choice === 'custom') return String(text || '').trim();
+    return choice;
+  }
+
+  // Why posting is not possible yet. Empty list = ready to post.
+  function evaluateGate(run, opts) {
+    var reasons = [];
+    opts = opts || {};
+    if (!run) return { canPost: false, reasons: ['Run the check first.'] };
+    if (run.state === 'posted') return { canPost: false, reasons: ['This result has already been posted.'] };
+    if (opts.saved) return { canPost: false, reasons: ['This is a saved result. Recheck the ticket to post a new comment.'] };
+    if (run.state === 'running') return { canPost: false, reasons: ['The check is still running.'] };
+    (run.decisions || []).forEach(function (d) {
+      var label = String(d.question || '').split('.')[0].slice(0, 90);
+      if (!d.answer) reasons.push('Decision needed: ' + label);
+      else if (d.unresolved) reasons.push('Left unresolved: ' + label);
+      else if (d.needsRecheck && !d.recheckedAt) reasons.push('Recheck the affected check after your answer: ' + label);
+    });
+    if (!run.commentDraft) reasons.push('There is no comment draft yet.');
+    return { canPost: reasons.length === 0, reasons: reasons };
+  }
+
+  // Plain factual lines for the comment's Remarks — what the person confirmed.
+  // Third person, and never an instruction to a developer.
+  function remarksFromDecisions(decisions, who) {
+    var out = [];
+    (decisions || []).forEach(function (d) {
+      if (!d.answer || d.unresolved) return;
+      var by = who || 'The QA PIC';
+      if (d.id === 'platform-unchecked') out.push(by + ' recorded for the platform check: ' + d.answer + '.');
+      else if (d.id === 'market-not-recorded') out.push(by + ' recorded for the market that is not on the recorded list: ' + d.answer + '.');
+      else if (d.id === 'destination-conflict') out.push('The description and the latest comment gave different links; ' + by + ' confirmed this check: ' + d.answer + '.');
+      else out.push(by + ' confirmed for this check: ' + d.answer + '.');
+    });
+    return out;
+  }
+
+  function sortRunsNewestFirst(runs) {
+    return (runs || []).slice().sort(function (a, b) { return String(b.startedAt).localeCompare(String(a.startedAt)); });
+  }
+
+  return {
+    STATUS_LABEL: STATUS_LABEL,
+    extractKey: extractKey,
+    summarizeFindings: summarizeFindings,
+    outcomeOf: outcomeOf,
+    phaseLabel: phaseLabel,
+    buildFindings: buildFindings,
+    mergeFindings: mergeFindings,
+    validateAnswer: validateAnswer,
+    answerValue: answerValue,
+    evaluateGate: evaluateGate,
+    remarksFromDecisions: remarksFromDecisions,
+    sortRunsNewestFirst: sortRunsNewestFirst,
+  };
+});

@@ -2005,3 +2005,120 @@ body.modal-open { overflow: hidden; }
 .staging-banner { position: sticky; top: 0; z-index: 1000; padding: 8px 16px; background: #6b21a8; color: #fff; text-align: center; font-size: 13px; font-weight: 700; letter-spacing: 0.02em; }
 .staging-banner[hidden] { display: none; }
 .staging-banner-jira { background: #b91c1c; }
+
+/* ── JIRA Checker review workspace (scoped to .jr) ─────────────────────────────
+   Layout from the approved mockup; colours, cards and buttons from the GUI. */
+.jr {
+  /* Uses the GUI's own colours, so the page matches every other tab. */
+  --jr-page: var(--bg);
+  --jr-panel: var(--card-bg);
+  --jr-ink: var(--text-primary);
+  --jr-sub: var(--text-secondary);
+  --jr-line: var(--border);
+  --jr-brand: var(--accent-orange);
+  --jr-soft: #fff4e8;
+  --jr-bad: var(--accent-red);
+  --jr-good: var(--accent-green);
+  --jr-warn: var(--accent-flaky);
+  color: var(--jr-ink);
+  font: inherit;
+  margin-bottom: 20px;
+}
+.jr *, .jr *::before, .jr *::after { box-sizing: border-box; }
+.jr h2 { font-size: 20px; font-weight: 700; margin: 0; }
+.jr h3 { font-size: 17px; margin: 0 0 12px; }
+.jr h4 { font-size: 12px; margin: 0 0 8px; color: var(--jr-sub); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.jr p { margin: 4px 0 14px; color: var(--jr-sub); }
+.jr-heading { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 18px; }
+.jr-badge { font-size: 12px; color: var(--jr-sub); border: 1px solid var(--jr-line); padding: 4px 9px; border-radius: 6px; background: var(--jr-panel); }
+.jr-note { border: 1px solid var(--jr-line); background: var(--jr-panel); border-radius: var(--radius-sm); padding: 10px 12px; margin-bottom: 14px; font-size: 12px; color: var(--jr-sub); }
+.jr-note.jr-warn { border-color: var(--jr-warn); color: var(--jr-warn); }
+.jr-label { display: block; font-size: 12px; color: var(--jr-sub); margin-bottom: 7px; }
+.jr-search { display: flex; gap: 10px; }
+.jr input[type="text"], .jr select, .jr textarea {
+  background: var(--jr-panel); color: var(--jr-ink); border: 1px solid var(--jr-line);
+  padding: 11px 12px; border-radius: var(--radius-sm); font: inherit; min-width: 0;
+}
+.jr-search input { flex: 1; }
+.jr button {
+  font: inherit; font-weight: 600; border: 1px solid var(--jr-line); background: var(--jr-panel); color: var(--jr-ink);
+  border-radius: 999px; padding: 9px 18px; cursor: pointer;
+}
+.jr button:hover:not(:disabled) { background: var(--jr-page); }
+.jr button:disabled { opacity: .45; cursor: not-allowed; }
+.jr .jr-primary { background: var(--accent-orange); border-color: var(--accent-orange); color: #fff; font-weight: 700; }
+.jr .jr-primary:hover:not(:disabled) { background: var(--accent-orange-dark); border-color: var(--accent-orange-dark); }
+.jr .jr-secondary { padding: 5px 10px; font-size: 12px; }
+.jr button:focus-visible, .jr input:focus-visible, .jr select:focus-visible, .jr textarea:focus-visible, .jr summary:focus-visible {
+  outline: 2px solid var(--jr-brand); outline-offset: 2px;
+}
+.jr-error { color: var(--jr-bad); font-size: 13px; min-height: 20px; margin: 6px 0 12px; }
+.jr-grid { display: grid; grid-template-columns: 290px 1fr; gap: 18px; align-items: start; }
+.jr-pane { border: 1px solid var(--jr-line); border-radius: var(--radius-lg); background: var(--jr-panel); box-shadow: var(--shadow); overflow: hidden; }
+.jr-panehead { padding: 17px; border-bottom: 1px solid var(--jr-line); }
+.jr-panehead h3 { margin: 0; }
+.jr-panehead-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
+.jr-panehead select { width: 100%; padding: 8px; }
+.jr-ticket { display: block; text-align: left; width: 100%; border: 0 !important; border-radius: 0 !important; border-bottom: 1px solid var(--jr-line) !important; padding: 15px 17px !important; border-left: 3px solid transparent !important; background: transparent !important; }
+.jr-ticket[aria-pressed="true"] { background: var(--jr-soft) !important; border-left-color: var(--jr-brand) !important; }
+.jr-key { display: block; font-size: 12px; font-weight: 600; color: var(--jr-sub); margin-bottom: 4px; }
+.jr-title { display: block; font-weight: 600; margin-bottom: 6px; }
+.jr-meta { font-size: 12px; color: var(--jr-sub); }
+.jr-empty { padding: 17px; font-size: 13px; color: var(--jr-sub); }
+.jr-recent { padding: 15px 17px; }
+.jr-recent .jr-ticket { padding: 9px 0 !important; border-left: 0 !important; }
+.jr-detail { padding: 22px; min-height: 160px; }
+.jr-detailtop { display: flex; align-items: start; justify-content: space-between; gap: 14px; }
+.jr-detailtop h3 { margin: 2px 0 4px; }
+.jr-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.jr-summary { display: flex; gap: 8px; flex-wrap: wrap; margin: 16px 0; align-items: center; }
+.jr-pill { font-size: 12px; padding: 4px 9px; border-radius: 5px; background: var(--jr-page); border: 1px solid var(--jr-line); }
+.jr-workflow { display: flex; flex-wrap: wrap; gap: 9px 18px; margin: 14px 0; padding: 12px 0; border-top: 1px solid var(--jr-line); font-size: 12px; color: var(--jr-sub); }
+.jr-workflow .jr-current { color: var(--jr-brand); font-weight: 600; }
+.jr-progress { border: 1px dashed var(--jr-line); border-radius: 8px; padding: 12px; margin: 14px 0; font-size: 13px; }
+.jr-finding { padding: 15px 0; border-top: 1px solid var(--jr-line); }
+.jr-fstatus { display: inline-block; font-size: 12px; font-weight: 700; margin-bottom: 4px; }
+.jr-fstatus.passed { color: var(--jr-good); }
+.jr-fstatus.issue { color: var(--jr-bad); }
+.jr-fstatus.unable { color: var(--jr-warn); }
+.jr-finding strong { display: block; margin-bottom: 5px; }
+.jr-evidence { background: var(--jr-page); border-radius: 6px; padding: 11px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.jr-decision { background: var(--jr-soft); border: 1px solid var(--jr-brand); border-radius: var(--radius-md); padding: 18px; margin-bottom: 18px; }
+.jr-decision-title { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+.jr-decision-title h3 { margin: 0; }
+.jr-decision p { color: var(--jr-ink); }
+.jr details { margin: 10px 0 14px; }
+.jr summary { color: var(--jr-sub); cursor: pointer; }
+.jr fieldset { border: 0; padding: 0; margin: 12px 0; }
+.jr legend { font-weight: 600; margin-bottom: 8px; }
+.jr-radio { display: flex; align-items: start; gap: 9px; padding: 7px 0; }
+.jr-radio input { margin: 4px 0 0; accent-color: var(--jr-brand); flex: none; }
+.jr textarea { display: block; width: 100%; resize: vertical; }
+.jr-answer { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--jr-line); }
+.jr-saved { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0; }
+.jr-comment { border-top: 1px solid var(--jr-line); padding-top: 18px; margin-top: 8px; }
+.jr-comment pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--jr-page); border-radius: 6px; padding: 12px; font: 13px/1.5 "Segoe UI", Arial, sans-serif; margin: 0 0 12px; max-height: 420px; overflow: auto; }
+.jr-postrow { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.jr-reasons { margin: 8px 0 0; padding-left: 18px; font-size: 13px; color: var(--jr-warn); }
+.jr-foot { margin-top: 16px; font-size: 12px; color: var(--jr-sub); min-height: 18px; }
+.jr-history { font-size: 12px; padding: 6px 8px !important; }
+/* The existing check/compare/commit buttons stay in the page (the review page presses them), but are not shown twice. */
+#jira-check-btn, #jira-compare-btn, #jira-commit-btn { display: none; }
+@media (max-width: 720px) {
+  .jr-grid { grid-template-columns: 1fr; }
+  .jr-detailtop { flex-wrap: wrap; }
+  .jr-search { flex-wrap: wrap; }
+  .jr-search input { flex-basis: 190px; }
+}
+
+/* Older ticket/result cards, kept for bug drafting, Put On Hold and the evidence gallery. */
+.jr-legacy { margin-top: 16px; }
+.jr-legacy > summary { cursor: pointer; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card-bg); box-shadow: var(--shadow); font-weight: 700; font-size: 14px; }
+.jr-legacy[open] > summary { margin-bottom: 12px; }
+
+/* Top block of the review workspace sits in a card like the other tabs. */
+.jr-top { margin-bottom: 20px; }
+.jr-top .jr-heading { margin-bottom: 14px; }
+.jr-top .jr-note:last-of-type, .jr-top .jr-error { margin-bottom: 0; }
+.jr-label { text-transform: uppercase; letter-spacing: 0.03em; font-weight: 600; }
+.jr input[type="text"], .jr select, .jr textarea { background: #fafbfc; }
