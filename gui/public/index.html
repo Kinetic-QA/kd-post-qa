@@ -186,15 +186,21 @@
               <option value="both">Desktop + Mobile</option>
             </select>
           </div>
-          <div class="field">
-            <label for="spec-select">Test Case</label>
-            <select id="spec-select"></select>
-          </div>
         </div>
 
         <div class="field">
           <label>GEOs</label>
           <div id="geo-checks" class="geo-checks"></div>
+        </div>
+
+        <div class="field">
+          <div class="spec-picker-head">
+            <label>Test Cases</label>
+            <span id="spec-count" class="spec-count"></span>
+            <button type="button" id="spec-select-all" class="spec-bulk-btn">Select all</button>
+            <button type="button" id="spec-deselect-all" class="spec-bulk-btn">Deselect all</button>
+          </div>
+          <div id="spec-checks" class="spec-checks"></div>
         </div>
 
         <div class="run-actions">

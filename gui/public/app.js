@@ -1,6 +1,7 @@
 const brandSelect = document.getElementById('brand-select');
 const deviceSelect = document.getElementById('device-select');
-const specSelect = document.getElementById('spec-select');
+const specChecksEl = document.getElementById('spec-checks');
+const specCountEl = document.getElementById('spec-count');
 const geoChecksEl = document.getElementById('geo-checks');
 const runBtn = document.getElementById('run-btn');
 const stopBtn = document.getElementById('stop-btn');
@@ -198,13 +199,72 @@ fetch('/meta')
     }
     populateGeoChecks(brandSelect.value);
 
-    for (const spec of meta.specs) {
-      const option = document.createElement('option');
-      option.value = spec.value;
-      option.textContent = spec.label;
-      specSelect.appendChild(option);
-    }
+    populateSpecChecks(meta.specs);
   });
+
+// Test Cases: one tick box per spec, grouped by tier. Everything starts ticked
+// (the old "All Tests" default); untick what you don't want, or Deselect all
+// and tick just the few you need. All ticked = the normal full run.
+const SPEC_TIER_TITLES = {
+  p1: 'Priority 1',
+  p2: 'Priority 2',
+  p3: 'Priority 3',
+  'v-p1': 'Visual — Priority 1',
+  'v-p2': 'Visual — Priority 2',
+  'v-p3': 'Visual — Priority 3',
+};
+
+function populateSpecChecks(specs) {
+  specChecksEl.innerHTML = '';
+  const tiers = [...new Set(specs.map(s => s.tier))];
+  for (const tier of tiers) {
+    const group = document.createElement('div');
+    const title = document.createElement('div');
+    title.className = 'spec-tier-title';
+    title.textContent = SPEC_TIER_TITLES[tier] ?? tier;
+    const chips = document.createElement('div');
+    chips.className = 'geo-checks';
+    for (const spec of specs.filter(s => s.tier === tier)) {
+      const label = document.createElement('label');
+      label.className = 'geo-check checked';
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.value = spec.value;
+      input.checked = true;
+      label.appendChild(input);
+      label.append(spec.label);
+      input.addEventListener('change', () => {
+        label.classList.toggle('checked', input.checked);
+        updateSpecCount();
+      });
+      chips.appendChild(label);
+    }
+    group.append(title, chips);
+    specChecksEl.appendChild(group);
+  }
+  updateSpecCount();
+}
+
+function setAllSpecs(checked) {
+  for (const input of specChecksEl.querySelectorAll('input[type="checkbox"]')) {
+    input.checked = checked;
+    input.closest('label').classList.toggle('checked', checked);
+  }
+  updateSpecCount();
+}
+
+function updateSpecCount() {
+  const total = specChecksEl.querySelectorAll('input[type="checkbox"]').length;
+  const picked = selectedSpecs().length;
+  specCountEl.textContent = picked === total ? `All ${total} selected` : `${picked} of ${total} selected`;
+}
+
+function selectedSpecs() {
+  return [...specChecksEl.querySelectorAll('input:checked')].map(i => i.value);
+}
+
+document.getElementById('spec-select-all').addEventListener('click', () => setAllSpecs(true));
+document.getElementById('spec-deselect-all').addEventListener('click', () => setAllSpecs(false));
 
 brandSelect.addEventListener('change', () => populateGeoChecks(brandSelect.value));
 
@@ -855,6 +915,12 @@ runBtn.addEventListener('click', () => {
     setStatus(statusEl, 'Pick at least one GEO', 'failed');
     return;
   }
+  const specs = selectedSpecs();
+  if (specs.length === 0) {
+    setStatus(statusEl, 'Pick at least one test case', 'failed');
+    return;
+  }
+  const allSpecsPicked = specs.length === specChecksEl.querySelectorAll('input[type="checkbox"]').length;
 
   runSessionId = null;
   runSteps = geos.map(geo => ({ geo, status: 'pending' }));
@@ -883,7 +949,8 @@ runBtn.addEventListener('click', () => {
     brand,
     geos: geos.join(','),
     device: deviceSelect.value,
-    spec: specSelect.value,
+    // '__all__' keeps a full run identical to before (whole tier folders).
+    spec: allSpecsPicked ? '__all__' : specs.join(','),
   });
 
   let source = new EventSource(`/run?${params.toString()}`);
