@@ -9,6 +9,13 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [Unreleased] - 2026-12-04
+
+### Added
+
+- **A run can now be turned into small files the results page can read from OneDrive.** The new `npm run report-data` takes one finished run and writes a `report.json` (every check with its status, steps, timing and first error, about 45 KB), every screenshot as its own picture, every recording, and a GIF copy of each recording. The page can't play videos straight from OneDrive, but it can show GIFs. Each GIF is kept under 3.5 MB, and a test that was retried keeps a separate screenshot and recording for each attempt. A second mode combines all of a day's countries into one report. This only builds the files for now: the Upload button doesn't use it yet, and nothing is written to OneDrive.
+- **ffmpeg now comes with the project.** It's the free tool that turns recordings into GIFs. It installs automatically with `npm install`, so nobody has to set it up by hand.
+
 ## [Unreleased] - 2026-12-02
 
 ### Added
