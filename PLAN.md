@@ -1288,3 +1288,270 @@ The shared folder is team-facing, exactly like Netlify. Extend the existing `hel
 ---
 
 *Findings added by: Claude (Cowork) — 2026-12-01 (GUI upload switches to OneDrive)*
+
+---
+
+## The Artifact Shows the Report: report.json, Screenshots and GIF Recordings — Claude (Cowork) — 2026-12-04
+
+**For Claude CLI:** none of this happens automatically yet. On 2026-12-04 it was done **by hand** for one run (MC / ES / 2026-11-23) to prove it works end to end. Your job is to make the upload step produce these files after every run. Everything below was measured, not assumed.
+
+### Why the files have to change shape
+
+The QA Automated Regression page can read files out of the shared OneDrive folder through the viewer's own Microsoft 365 connection. It cannot do two things:
+
+1. **It cannot show a page from OneDrive in a frame.** The artifact platform allows only its own files. Any OneDrive address renders blank.
+2. **It cannot fetch the 8 MB single-file HTML report.** The connector pages long text: one call returned `lines 1-65 of a 8012987-byte file`, 4,657 characters in 3.3 s. The inlined screenshots sit on single lines too large to page at all.
+
+**What the connector will serve**, quoted from its own refusal message: PDF, Word, Excel, PowerPoint and OpenDocument files, `.eml` and `.msg`, **common image formats**, and **plain-text files such as `.txt`, `.csv` and `.json`**.
+
+**It refuses video by type, not by size** — a 203 KB `.webm` was refused with: *"This file's type (video/webm) can't be read through this connector."*
+
+So: results travel as JSON, screenshots as PNG, and recordings as **animated GIF**, which is an image format and therefore allowed. Verified working at 108 KB and at 1.9 MB.
+
+### What the upload must produce, per run
+
+Into `Data/<BRAND>/<date>/<GEO>/`, beside the files it already writes:
+
+1. **`report.json`** — one file, the whole run. 43 KB for 58 checks, which the page reads in a single call. Shape (exactly this, the page parses it):
+
+```json
+{ "brand":"MC", "geo":"ES", "date":"2026-11-23", "run":"run-15-00-13",
+  "generatedAt":"<stats.startTime>", "durationMs":2505894,
+  "specs":[ { "file":"p1/login.spec.ts",
+    "tests":[ { "id":"LW-01", "name":"Login flow - successful login",
+                "geo":"ES", "status":"failed", "ms":10778,
+                "steps":[["Log In button -> widget opens",2177]],
+                "error":"<first error message, ANSI codes stripped, capped at 1500 chars>",
+                "shot":"shot-ES-LW-01-12.png",
+                "video":"ES-LW-01-Login-flow-successful-login.webm",
+                "gif":"ES-LW-01-Login-flow-successful-login.gif" } ] } ] }
+```
+
+All of it comes straight out of the run's own `test-results/results.json`: `file`, the spec title (split on the first colon into `id` and `name`), `projectName` as `geo`, `status`, `duration`, `steps` (title + duration), the first entry of `errors`, and the attachment paths. Note the attachment paths are Windows-absolute, so resolve them relative to the `test-results` folder rather than trusting the drive letter.
+
+2. **Every screenshot**, as its own PNG — not only the failures. Observed 66 files, 40 MB for one run.
+
+3. **A GIF of every recording**, converted with ffmpeg (already installed on the QA machine):
+
+```
+ffmpeg -v error -y -i <video.webm> -vf "fps=3,scale=560:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=64[p];[b][p]paletteuse=dither=bayer:bayer_scale=3" <name>.gif
+```
+
+A 38-second recording lands at about 1.5 MB. **Re-encode anything over 3.5 MB** at `fps=2,scale=420,max_colors=32,dither=none`, which took a 13.1 MB outlier down to 4.4 MB. Observed totals for one run: 54 GIFs, 47 MB.
+
+4. **Keep the original `.webm`.** The page links to it for full quality; only the GIF is played inline.
+
+### Naming
+
+- Screenshots: `shot-<GEO>-<ID>-<row index>.png` — the index keeps retries apart.
+- Recordings: `<GEO>-<ID>-<slugified test name>.webm` and the same name with `.gif`.
+- **Watch for collisions.** In the pilot run, four rows were retries of the same test and produced the same GIF name, so 58 checks yielded only 54 GIFs. Add the retry index to the name so every row keeps its own recording.
+
+### Definition of done
+
+- [ ] After a run, `report.json`, every screenshot, every recording and its GIF are in `Data/<BRAND>/<date>/<GEO>/` with no manual step.
+- [ ] `report.json` parses and matches the shape above; the page needs no change to read it.
+- [ ] Every check in `report.json` has `shot`, `video` and `gif` where the run recorded them.
+- [ ] No GIF is over 3.5 MB.
+- [ ] Retries keep separate screenshot and recording files.
+- [ ] Traces are still not uploaded.
+- [ ] The Netlify upload still works, unchanged.
+- [ ] `CHANGELOG.md` updated in plain language.
+
+### Do not
+
+- Do not upload `.webm` and expect the page to play it. The connector refuses video by type; the GIF is what makes playback possible.
+- Do not inline screenshots into one big HTML and upload that instead. It cannot be fetched.
+- Do not drop the original videos; they are the full-quality evidence.
+- Do not upload traces.
+
+---
+
+*Findings added by: Claude (Cowork) — 2026-12-04 (report data, screenshots and GIF recordings)*
+
+---
+
+## Where the Page Gets Its Numbers: data.json from OneDrive — Claude (Cowork) — 2026-12-04 (second entry)
+
+**For Claude CLI:** the work in this section is split. The page-side reading is done in the artifact and **cannot be built from this repo** — only the person who publishes the artifact can change it. What this repo has to guarantee is that the file is there, in the right place, every time. That part is yours.
+
+### How the page will choose its numbers
+
+In order, first one that answers wins:
+
+1. **`Data/data.json` in the shared OneDrive folder**, read through the viewer's own Microsoft 365 connection. Proven on 2026-12-01: 127,494 characters arrive in one call and parse.
+2. **The results last published by hand** on the page's Results data tab.
+3. **The snapshot built into the page** when it was last republished.
+
+A viewer without the Microsoft 365 connection in claude.ai, or without access to the shared folder, quietly falls to 2, then 3, and the page says which one it is using. Nobody sees a blank page.
+
+### What this repo must guarantee
+
+- `dashboard/public/data.json` is copied to **`Data/data.json`** — one fixed path, replaced every upload, never a per-run filename. The page reads that path and only that path.
+- It is the **merged** file that `build-data.cjs` writes, not a single run's results.
+- The format does not change. The page parses what `build-data.cjs` already produces.
+- It is written on every upload, by both the GUI Upload button and "Done Today's test" — see the GUI upload section above.
+
+### What happens to the Results data tab
+
+It stays, but changes job. It stops being the way results get in and becomes:
+
+- a statement of **which of the three sources** is in use and when those numbers were generated, and
+- a **manual override**, for when the automatic route is unavailable to someone.
+
+Do not remove it. Without it, a viewer whose connector is missing has no numbers at all and no way for the team to fix it from their side.
+
+### Definition of done for this repo's half
+
+- [ ] Every upload leaves `Data/data.json` matching `dashboard/public/data.json`.
+- [ ] A run uploaded on one machine is visible to someone opening the page on another, with nobody pressing Publish.
+- [ ] The Netlify upload still works, unchanged.
+
+---
+
+*Findings added by: Claude (Cowork) — 2026-12-04 (page reads data.json from OneDrive)*
+
+---
+
+## The Agreed End-to-End Flow — Claude (Cowork) — 2026-12-04 (third entry)
+
+Reeve stated the shape on 2026-12-04. Everything in the sections above serves this; if a detail here and a detail above ever disagree, this is the intent.
+
+```
+Run the regression from the GUI
+  -> press Upload
+  -> results, screenshots, recordings and report data go to OneDrive
+  -> the QA Automated Regression page shows them, either on a Refresh button
+     or by fetching on its own
+```
+
+### Who builds which leg
+
+| Leg | Owner | State |
+|---|---|---|
+| Run from the GUI | exists | done |
+| Upload writes report.json, screenshots, GIFs and data.json to OneDrive | **Claude CLI, this repo** | to build |
+| The page reads data.json and report.json from OneDrive | the artifact, not this repo | page half |
+| Refresh button on the page | the artifact, not this repo | page half |
+
+### What the GUI's Upload must leave behind, in one place
+
+Into `Data/<BRAND>/<date>/<GEO>/`: `report.json`, every screenshot as PNG, every recording as `.webm` **and** as `.gif`.
+Into `Data/data.json`: the merged results file, same fixed path every time.
+
+That is the whole contract. The page needs nothing else, and no one has to paste anything.
+
+### The rule that makes it work
+
+The page can only read what the Microsoft 365 connector will serve: images, plain text and `.json`. It will not serve video, and it cannot fetch a large single-file HTML. So the upload's job is to leave **small readable files**, not one big one. The sections above give the exact shapes and the ffmpeg settings.
+
+---
+
+*Findings added by: Claude (Cowork) — 2026-12-04 (agreed end-to-end flow)*
+
+---
+
+## Upload Then Delete, and the Combined Report — Claude (Cowork) — 2026-12-04 (fourth entry)
+
+Two requirements Reeve added on 2026-12-04, after seeing the sizes.
+
+### 1. The local disk must not keep run folders
+
+Measured on one real run, `Test Reports/MC/ES/2026-11-23`:
+
+| | | |
+|---|---|---|
+| `.zip` (traces) | 3.96 GB | **88%** |
+| `.webm` (recordings) | 0.37 GB | 8% |
+| `.json` | 0.08 GB | 2% |
+| `.png` (screenshots) | 0.07 GB | 2% |
+| **total** | **4.48 GB** | |
+
+The same run, prepared for the artifact and uploaded, is **about 90-250 MB**: `report.json` (about 45 KB), one screenshot per check, one GIF per check, and the original `.webm` files if kept.
+
+**So the upload step must, after a successful upload, delete the local run folder** under `Test Reports/<BRAND>/<GEO>/<DATE>/`. Never leave it behind. Rules:
+
+- Delete only after every file for that run is confirmed written to the OneDrive folder. Never delete first.
+- Delete the whole run folder, traces included. Traces cannot be opened from OneDrive and are 88% of the weight.
+- `Test Reports/` is gitignored, so this touches nothing in version control.
+- Say in the console exactly what was removed and how much was freed.
+- Offer a `--keep-local` escape for anyone debugging a run, defaulting to off.
+
+Setting `trace: 'retain-on-failure'` (see the earlier section) is what stops the 88% being created in the first place. Both changes are needed: one stops the waste, the other clears what the run still produces.
+
+### 2. The combined (blob) report must survive the move
+
+A brand and date is run across several GEOs, and `deploy-dashboard.cjs` already stages a merged report from `_blob-reports/<date>-merged-html-report` that shows every GEO together. The team uses it. It must not be lost when Netlify goes.
+
+**Write a combined report file one level up**, at `Data/<BRAND>/<date>/report.json`, in the same shape as the per-GEO file, holding every check from every GEO of that date. Keep the per-GEO files as they are.
+
+- Same schema as the per-GEO `report.json`; each check already carries its own `geo`, so a merge needs no new fields.
+- The page reads the combined file in one call when someone asks for the whole day, instead of fetching each GEO separately.
+- Its `geo` at the top becomes `"all"`, and `run` can name the merged run.
+
+### Retention, agreed
+
+Age alone is the wrong rule. Release cadence, not the calendar, decides when old evidence is still needed. A brand that ships every 40 days would lose its only comparison point under a flat 30-day sweep; a brand that ships weekly would keep twelve runs of video for no reason.
+
+**The rule: keep the last 3 runs per brand and country, regardless of age. Delete media only when a run is both outside 90 days and not in the last 3 for its brand and country.**
+
+| What | Keep |
+|---|---|
+| `data.json` and every `report.json` | Indefinitely. About 45 KB a run; a year of them is under 2 MB. |
+| Screenshots, GIFs, recordings in OneDrive | Until the run is **both** older than 90 days **and** not one of the last 3 for that brand + country |
+| Any run marked as a pinned release baseline | Indefinitely, media included |
+| Local run folders under `Test Reports/` | Not at all, once uploaded |
+
+Rough cost of the last-3 rule: 12 brands x 3 countries x 3 runs x about 250 MB = roughly 27 GB. Under 3% of the 1 TB tenant.
+
+#### Why the report data is kept forever
+
+Most comparison questions are answered by `report.json` alone. "Was the feedback form working in GC 2.1?" needs a status, a step count and a duration, not a video. Keeping 45 KB a run forever means every past run stays answerable on the page long after its screenshots and recordings have been swept.
+
+#### Pinned release baselines
+
+A run can be marked so the sweep never touches it. Drop a file named `.keep` in the run folder:
+
+```
+Data/<BRAND>/<date>/<GEO>/.keep
+```
+
+Its contents are a one-line label, for example `GC 2.1 release baseline`. The cleanup job skips any run folder containing `.keep`, whatever its age. The page shows a small marker on pinned runs so it is obvious which ones are deliberate comparison points.
+
+#### What the cleanup job does
+
+1. List every run folder under `Data/`.
+2. Group by brand + country, sort by date descending.
+3. Mark the newest 3 in each group as protected.
+4. Mark anything within 90 days as protected.
+5. Mark anything containing `.keep` as protected.
+6. For every unprotected run: delete `*.png`, `*.gif`, `*.webm`. Never `report.json`.
+7. Log what was removed and how much was freed.
+
+The job is safe to run repeatedly and must never touch `report.json`, `data.json` or a `.keep` file.
+
+#### History strip on the page
+
+Because every `report.json` is kept, the page can show each check's result across past runs:
+
+> `FF-01 Feedback form` - 23 Nov passed - 2 Oct passed - 20 Aug failed
+
+`data.json` cannot serve this: it caps at 30 run-days and 500 test records. The per-run reports are what make the long view possible. The page builds the strip by reading the `report.json` files for that brand and country, newest first.
+
+### Definition of done
+
+- [ ] After a successful upload the local run folder is gone, and the console says what was freed.
+- [ ] Nothing is deleted when any part of the upload failed.
+- [ ] `--keep-local` exists and defaults to off.
+- [ ] `Data/<BRAND>/<date>/report.json` holds every GEO's checks for that date.
+- [ ] Per-GEO `report.json` files are unchanged.
+- [ ] The cleanup job keeps the last 3 runs per brand + country regardless of age.
+- [ ] The cleanup job keeps anything within 90 days.
+- [ ] The cleanup job skips any run folder containing `.keep`.
+- [ ] The cleanup job removes media only, never `report.json` or `data.json`.
+- [ ] The page shows a pinned marker on runs that carry `.keep`.
+- [ ] The page shows a history strip per check, built from past `report.json` files.
+
+---
+
+*Findings added by: Claude (Cowork) — 2026-12-04 (delete local after upload, combined report, retention)*
