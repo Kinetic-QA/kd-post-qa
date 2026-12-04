@@ -70,8 +70,16 @@ function run(cmd, extraEnv = {}) {
 
   run('node dashboard/build-data.cjs');
 
+  // After each brand's upload succeeds (run() stops everything on a failure,
+  // so nothing is removed for a brand that didn't upload), remove the traces
+  // of tests that passed or were skipped. Failed and flaky tests keep theirs.
+  // --keep-traces skips this, e.g. when debugging a run.
+  const keepTraces = process.argv.includes('--keep-traces');
+  const { prunePassedTraces } = require('./scripts/prune-passed-traces.cjs');
   for (const brand of brands) {
     run('node deploy-dashboard.cjs', { TEST_BRAND: brand, TEST_DATE: dateStr });
+    if (keepTraces) continue;
+    for (const line of prunePassedTraces({ root: TEST_REPORTS, brand, date: dateStr }).log) console.log(line);
   }
 
   console.log(

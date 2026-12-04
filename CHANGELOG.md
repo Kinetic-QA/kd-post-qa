@@ -16,6 +16,11 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **A run can now be turned into small files the results page can read from OneDrive.** The new `npm run report-data` takes one finished run and writes a `report.json` (every check with its status, steps, timing and first error, about 45 KB), every screenshot as its own picture, every recording, and a GIF copy of each recording. The page can't play videos straight from OneDrive, but it can show GIFs. Each GIF is kept under 3.5 MB, and a test that was retried keeps a separate screenshot and recording for each attempt. A second mode combines all of a day's countries into one report. This only builds the files for now: the Upload button doesn't use it yet, and nothing is written to OneDrive.
 - **ffmpeg now comes with the project.** It's the free tool that turns recordings into GIFs. It installs automatically with `npm install`, so nobody has to set it up by hand.
 
+### Changed
+
+- **Test recordings of the browser's activity ("traces") are now only kept when a test fails.** Traces take up about 88% of a run's disk space (around 4 GB for one country's run), are never shown on the results page, and are only opened when something fails. Videos and screenshots are still kept for every test, passed or failed, exactly as before.
+- **Uploading results now clears the traces of tests that passed or were skipped.** After the Upload button or "Done Today's test" has finished uploading successfully, traces of passed and skipped tests for that brand and date are removed from this computer, which freed 3.6 GB on one test run. Failed and flaky tests keep theirs. Everything else in the run folder stays, so Review, Triage and Earlier Runs still work for past runs. Nothing is removed if the upload fails. Add `--keep-traces` to "Done Today's test" to skip this.
+
 ## [Unreleased] - 2026-12-02
 
 ### Added

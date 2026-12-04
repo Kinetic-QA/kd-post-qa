@@ -36,6 +36,9 @@ import { JiraClient } from '../src/jira-client';
 const { pruneOldRuns } = require('../helpers/prune-old-runs.cjs') as {
   pruneOldRuns: (brand: string, geo: string, dateStr: string, keep?: number) => void;
 };
+const { prunePassedTraces } = require('../scripts/prune-passed-traces.cjs') as {
+  prunePassedTraces: (opts: { brand: string; date: string }) => { count: number; bytes: number; log: string[] };
+};
 const { localTimeToken, localTimestampToken, localDateToken } = require('../helpers/run-token.cjs') as { localTimeToken: (d?: Date) => string; localTimestampToken: (d?: Date) => string; localDateToken: (d?: Date) => string };
 import { registerJiraCheckerRoutes } from './jira-checker';
 import { registerJiraReviewRoutes } from './jira-review';
@@ -2323,11 +2326,22 @@ app.post('/upload-to-netlify', async (req, res) => {
     // Non-fatal — the upload itself already succeeded either way.
   }
 
+  // The upload succeeded, so the traces of passed/skipped tests are no longer
+  // needed (agreed 2026-12-04, ~88% of a run's size). Failed and flaky tests
+  // keep theirs; everything else stays for Review, Triage and Earlier Runs.
+  // A failure here never turns a good upload into an error.
+  let traceNote = '';
+  try {
+    traceNote = prunePassedTraces({ brand, date: dateStr }).log.join('\n');
+  } catch (err) {
+    traceNote = `Uploaded fine, but old traces could not be cleared: ${(err as Error).message}`;
+  }
+
   res.json({
     success: true,
     url: 'https://qa-automated-regression-results.netlify.app',
     scopeNote,
-    output: deploy.output,
+    output: `${deploy.output}\n${traceNote}`,
   });
 });
 
