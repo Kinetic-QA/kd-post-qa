@@ -13,6 +13,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- **Slingo Spain login and registration widget checks no longer fail because of Spain's safer-gambling notice.** Spain shows a short responsible-gambling message ("La ludopatía es un riesgo del juego") on top of the login and registration windows for a few seconds. While it was showing, the tests' clicks landed on the message instead of the window, so the wrong-login check never really submitted (no "Reportar un problema" appeared) and the close-the-registration check closed the message instead. The site itself was fine. The tests now close the message with its own "Cerrar" button first, and the automatic pop-up closer used by every test closes it too. Both checks passed twice in a row on Slingo Spain after the change.
 - **The Test Cases picker is now a compact dropdown.** The first version listed all 28 tests as buttons across half the Run Configuration page. Test Cases is now one field next to Brand and Device, the same size as they are. It shows a short summary ("All 28 selected", "Login, Search" or "5 of 28 selected"), and clicking it opens a small scrolling list of tick boxes grouped by priority, with Select all and Deselect all at the top. Clicking outside it or pressing Escape closes it. There is no separate "All Tests" option any more: Select all is the full run.
 
 ### Added
