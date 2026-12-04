@@ -11,6 +11,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased] - 2026-12-04
 
+### Fixed
+
+- **The Test Cases picker is now a compact dropdown.** The first version listed all 28 tests as buttons across half the Run Configuration page. Test Cases is now one field next to Brand and Device, the same size as they are. It shows a short summary ("All 28 selected", "Login, Search" or "5 of 28 selected"), and clicking it opens a small scrolling list of tick boxes grouped by priority, with Select all and Deselect all at the top. Clicking outside it or pressing Escape closes it. There is no separate "All Tests" option any more: Select all is the full run.
+
 ### Added
 
 - **A run can now be turned into small files the results page can read from OneDrive.** The new `npm run report-data` takes one finished run and writes a `report.json` (every check with its status, steps, timing and first error, about 45 KB), every screenshot as its own picture, every recording, and a GIF copy of each recording. The page can't play videos straight from OneDrive, but it can show GIFs. Each GIF is kept under 3.5 MB, and a test that was retried keeps a separate screenshot and recording for each attempt. A second mode combines all of a day's countries into one report.
