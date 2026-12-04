@@ -9,6 +9,12 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [Unreleased] - 2026-12-04
+
+### Changed
+
+- **Pick exactly which test cases to run, with tick boxes.** The Regression Check's "Test Case" dropdown (which only allowed "All Tests" or one single test) is replaced by a "Test Cases" list with a tick box for every test, grouped as Priority 1, 2, 3 and Visual. Everything starts ticked, so a normal full run works exactly as before. Untick what you don't need, or press "Deselect all" and tick just the few you want; "Select all" ticks everything again. A counter shows how many are picked (e.g. "3 of 28 selected"), and the run won't start with none ticked.
+
 ## [Unreleased] - 2026-12-02
 
 ### Added
