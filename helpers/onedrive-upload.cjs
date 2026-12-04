@@ -23,7 +23,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { portForKey } = require('./report-port.cjs');
+const { findRunFolder } = require('./run-folders.cjs');
 const { isStaging, ROOT } = require('./staging.cjs');
 const { buildRun, combine } = require('../scripts/build-report-data.cjs');
 
@@ -43,34 +43,6 @@ function oneDriveDataDir() {
     throw new Error(`The OneDrive folder in ONEDRIVE_QA_DIR does not exist on this computer: ${dir}. Is OneDrive syncing? Nothing was uploaded to OneDrive.`);
   }
   return { dir, staging: false };
-}
-
-// The run-<time> folder holding a GEO's results for this date. When the GUI
-// pins an exact report-<port> folder, the matching run is the one whose port
-// (worked out the same way playwright.config.ts does) is that number — never
-// "the newest one", which could be a later re-run. Without a pin (the
-// "Done Today's test" command) the newest run with results is used, the same
-// rule its Netlify upload follows.
-function findRunFolder(reportsRoot, brand, geo, date, pinnedReportFolder) {
-  const dayDir = path.join(reportsRoot, brand, geo, date);
-  if (!fs.existsSync(dayDir)) throw new Error(`No ${brand} ${geo} results for ${date} on this computer.`);
-  const runs = fs.readdirSync(dayDir, { withFileTypes: true })
-    .filter(e => e.isDirectory() && /^run-/.test(e.name) && fs.existsSync(path.join(dayDir, e.name, 'test-results', 'results.json')))
-    .map(e => e.name);
-  if (runs.length === 0) throw new Error(`${brand} ${geo} ${date} has no finished run with results to upload.`);
-
-  if (pinnedReportFolder) {
-    const port = Number(String(pinnedReportFolder).replace(/^report-/, ''));
-    const matches = runs.filter(r => portForKey(`${brand}-${geo}-${date}-${r.slice('run-'.length)}`) === port);
-    if (matches.length === 1) return path.join(dayDir, matches[0]);
-    throw new Error(matches.length === 0
-      ? `Could not find the results that belong to ${geo}'s report (${pinnedReportFolder}). Nothing was uploaded to OneDrive.`
-      : `${geo}'s report (${pinnedReportFolder}) matches more than one run on ${date}, so it is not clear which to upload. Nothing was uploaded to OneDrive.`);
-  }
-  const newest = runs
-    .map(r => ({ r, t: fs.statSync(path.join(dayDir, r)).mtimeMs }))
-    .sort((a, b) => b.t - a.t)[0].r;
-  return path.join(dayDir, newest);
 }
 
 // GEOs with a folder for this date, split into those with a finished run
@@ -122,7 +94,12 @@ function uploadToOneDrive({ brand, date, reportFolders = null, reportsRoot = pat
   try {
     // 1. Build every GEO locally first.
     for (const geo of geos) {
-      const runDir = findRunFolder(reportsRoot, brand, geo, date, reportFolders ? reportFolders[geo] : null);
+      let runDir;
+      try {
+        runDir = findRunFolder(reportsRoot, brand, geo, date, reportFolders ? reportFolders[geo] : null);
+      } catch (err) {
+        throw new Error(`${err.message} Nothing was uploaded to OneDrive.`);
+      }
       const built = buildRun(path.join(runDir, 'test-results', 'results.json'), {
         out: path.join(work, geo), brand, geo, date, run: path.basename(runDir),
       });

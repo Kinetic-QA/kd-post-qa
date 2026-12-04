@@ -40,6 +40,10 @@ let lastRunDateStr = null;
 // Which exact run finished (its combined workbook name + each GEO's report folder) — sent with the
 // upload so it publishes THIS run, not whatever is newest on disk.
 let lastRunRef = null;
+// The run on screen for GET requests (query strings can't hold an object).
+function runPinQuery() {
+  return lastRunRef ? { excelReportFile: lastRunRef.excelReportFile, reportFolders: JSON.stringify(lastRunRef.reportFolders ?? {}) } : {};
+}
 
 // ── Desktop alerts (real run finished, or combined run paused for a VPN
 // switch) ─────────────────────────────────────────────────────────────
@@ -1266,7 +1270,7 @@ async function saveTriageOutcome(row, outcome) {
     const res = await fetch('/triage-outcome', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ brand: lastRunBrand, dateStr: lastRunDateStr, geo: row.finding.geo, title: row.finding.title, outcome }),
+      body: JSON.stringify({ brand: lastRunBrand, dateStr: lastRunDateStr, ...(lastRunRef ?? {}), geo: row.finding.geo, title: row.finding.title, outcome }),
     });
     const data = await res.json();
     // On a 409 the server sends back what is really saved (a ticket already
@@ -1373,7 +1377,7 @@ function renderNoticed(items) {
     const shots = document.createElement('div');
     shots.className = 'noticed-shots';
     for (const platform of finding.platforms) {
-      const src = `/triage-evidence?${new URLSearchParams({ brand: lastRunBrand, dateStr: lastRunDateStr, geo: finding.geo, title: finding.title, platform }).toString()}`;
+      const src = `/triage-evidence?${new URLSearchParams({ brand: lastRunBrand, dateStr: lastRunDateStr, ...runPinQuery(), geo: finding.geo, title: finding.title, platform }).toString()}`;
       const a = document.createElement('a');
       a.href = src;
       a.target = '_blank';
@@ -1406,7 +1410,7 @@ async function loadTriage() {
     const res = await fetch('/triage-run', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ brand: lastRunBrand, dateStr: lastRunDateStr }),
+      body: JSON.stringify({ brand: lastRunBrand, dateStr: lastRunDateStr, ...(lastRunRef ?? {}) }),
     });
     const data = await res.json();
     if (!res.ok) {
@@ -1621,7 +1625,7 @@ async function openJiraModal(row) {
     const res = await fetch('/jira-draft', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ brand: lastRunBrand, dateStr: lastRunDateStr, geo: row.finding.geo, title: row.finding.title, whatHappened: row.plainEl ? row.plainEl.textContent : '' }),
+      body: JSON.stringify({ brand: lastRunBrand, dateStr: lastRunDateStr, ...(lastRunRef ?? {}), geo: row.finding.geo, title: row.finding.title, whatHappened: row.plainEl ? row.plainEl.textContent : '' }),
     });
     const data = await res.json();
     jiraLoadingEl.hidden = true;
@@ -1931,6 +1935,7 @@ jiraConfirmYesBtn.addEventListener('click', async () => {
       body: JSON.stringify({
         brand: lastRunBrand,
         dateStr: lastRunDateStr,
+        ...(lastRunRef ?? {}),
         geo: jiraRowFinding.geo,
         title: jiraRowFinding.title,
         confirm: true,
@@ -2056,7 +2061,7 @@ reviewBtn.addEventListener('click', async () => {
     const res = await fetch('/review-run', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ brand: lastRunBrand, dateStr: lastRunDateStr }),
+      body: JSON.stringify({ brand: lastRunBrand, dateStr: lastRunDateStr, ...(lastRunRef ?? {}) }),
     });
     const data = await res.json();
     if (!res.ok) {

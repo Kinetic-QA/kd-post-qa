@@ -33,6 +33,9 @@ import { JiraClient } from '../src/jira-client';
 // require(), not import — TS's module resolution doesn't match an explicit
 // .cjs extension against a .d.ts declaration file of the same base name
 // (same reasoning as playwright.config.ts's portForKey import).
+const { findRunFolder } = require('../helpers/run-folders.cjs') as {
+  findRunFolder: (reportsRoot: string, brand: string, geo: string, date: string, pinnedReportFolder: string | null) => string;
+};
 const { pruneOldRuns } = require('../helpers/prune-old-runs.cjs') as {
   pruneOldRuns: (brand: string, geo: string, dateStr: string, keep?: number) => void;
 };
@@ -1745,9 +1748,54 @@ function extractTestEntries(resultsJson: any, geo: string, resultsDir: string): 
   return out;
 }
 
-async function gatherRunReviewData(brand: string, dateStr: string): Promise<ReviewTestEntry[]> {
+// The run on screen, as the page sends it: GEO -> its report-<port> folder
+// (the same pin the Upload button uses). Accepts a request body or query
+// string; reportFolders may arrive as an object or as a JSON string (GET).
+// Returns null when there is no usable pin (an old page), and callers then
+// fall back to the old "fullest run of the day" rule.
+type RunPin = Record<string, string>;
+
+function parseRunPin(brand: string, dateStr: string, source: unknown): RunPin | null {
+  if (!source || typeof source !== 'object') return null;
+  const src = source as Record<string, unknown>;
+  const excelReportFile = String(src.excelReportFile ?? '');
+  let folders: unknown = src.reportFolders;
+  if (typeof folders === 'string') {
+    try { folders = JSON.parse(folders); } catch { return null; }
+  }
+  const prefix = `${brand}-${dateStr}-`;
+  if (!excelReportFile.startsWith(prefix) || !/^\d{2}-\d{2}-\d{2}$/.test(excelReportFile.slice(prefix.length))) return null;
+  if (!folders || typeof folders !== 'object' || Array.isArray(folders)) return null;
+  const pin: RunPin = {};
+  for (const [geo, folder] of Object.entries(folders as Record<string, unknown>)) {
+    if (!/^[A-Za-z0-9-]+$/.test(geo) || !/^report-\d+$/.test(String(folder))) return null;
+    pin[geo] = String(folder);
+  }
+  return Object.keys(pin).length > 0 ? pin : null;
+}
+
+// With a pin, Review / Triage / the Jira draft read exactly the run on screen:
+// only its GEOs, each from the run folder that produced its report (same
+// lookup as the OneDrive upload). Without one, the old rule: per GEO, the
+// fullest run of the day.
+async function gatherRunReviewData(brand: string, dateStr: string, pin: RunPin | null = null): Promise<ReviewTestEntry[]> {
   const brandDir = path.join(process.cwd(), 'Test Reports', brand);
   if (!fs.existsSync(brandDir)) return [];
+  if (pin) {
+    const pinned: ReviewTestEntry[] = [];
+    for (const [geo, reportFolder] of Object.entries(pin)) {
+      try {
+        const runDir: string = findRunFolder(path.join(process.cwd(), 'Test Reports'), brand, geo, dateStr, reportFolder);
+        const resultsPath = path.join(runDir, 'test-results', 'results.json');
+        const json = JSON.parse(fs.readFileSync(resultsPath, 'utf8'));
+        pinned.push(...extractTestEntries(json, geo, path.dirname(resultsPath)));
+      } catch {
+        // That GEO's run can't be found or read (e.g. cleared since) — leave
+        // it out rather than show a different run's results in its place.
+      }
+    }
+    return pinned;
+  }
   const geos = fs.readdirSync(brandDir, { withFileTypes: true })
     .filter(e => e.isDirectory() && !e.name.startsWith('_'))
     .map(e => e.name);
@@ -1906,7 +1954,7 @@ app.post('/triage-run', async (req, res) => {
     return;
   }
 
-  const entries = await gatherRunReviewData(brand, dateStr);
+  const entries = await gatherRunReviewData(brand, dateStr, parseRunPin(brand, dateStr, req.body));
   const saved = readTriageStore(brand, dateStr);
 
   // A ticket that was deleted in Jira must not keep the row marked "created"
@@ -1952,8 +2000,8 @@ app.post('/triage-run', async (req, res) => {
 // One finding in full (incl. evidence paths) for the Jira ticket module.
 // Re-derived from the run's own results on every call, so a caller can only
 // ever reach a finding that really exists in that run.
-async function findFinding(brand: string, dateStr: string, geo: string, title: string): Promise<Finding | null> {
-  const entries = await gatherRunReviewData(brand, dateStr);
+async function findFinding(brand: string, dateStr: string, geo: string, title: string, pinSource?: unknown): Promise<Finding | null> {
+  const entries = await gatherRunReviewData(brand, dateStr, parseRunPin(brand, dateStr, pinSource));
   return [...groupFindings(entries), ...groupObservations(entries)].find(f => f.id === findingId(geo, title)) ?? null;
 }
 
@@ -1997,7 +2045,7 @@ app.post('/triage-outcome', async (req, res) => {
     return;
   }
 
-  const finding = await findFinding(brand, dateStr, geo, title);
+  const finding = await findFinding(brand, dateStr, geo, title, req.body);
   if (!finding) {
     res.status(404).json({ error: 'That finding is not part of this run.' });
     return;
@@ -2083,7 +2131,7 @@ app.post('/review-run', async (req, res) => {
     return;
   }
 
-  const entries = await gatherRunReviewData(brand, dateStr);
+  const entries = await gatherRunReviewData(brand, dateStr, parseRunPin(brand, dateStr, req.body));
   if (entries.length === 0) {
     res.json({ summary: `No test result data found for ${brand} on ${dateStr}.`, total: 0, geoBreakdown: [], findings: [] });
     return;
