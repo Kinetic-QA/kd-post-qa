@@ -1504,6 +1504,16 @@ Age alone is the wrong rule. Release cadence, not the calendar, decides when old
 
 Rough cost of the last-3 rule: 12 brands x 3 countries x 3 runs x about 250 MB = roughly 27 GB. Under 3% of the 1 TB tenant.
 
+#### Recordings: keep both the GIF and the .webm, always
+
+Every test uploads both its GIF and its original `.webm` recording. The GIF is
+what plays inside the page; the `.webm` is the real video, linked for download.
+Keeping both costs roughly three times the GIF storage (on one measured run,
+62 MB of GIFs against about 176 MB of recordings), and that is accepted. The
+recordings are the evidence, and they are kept for passing tests as well as
+failures. Do not drop, shorten or skip a `.webm` to save space. The retention
+rule below is what manages the size, not dropping recordings.
+
 #### Why the report data is kept forever
 
 Most comparison questions are answered by `report.json` alone. "Was the feedback form working in GC 2.1?" needs a status, a step count and a duration, not a video. Keeping 45 KB a run forever means every past run stays answerable on the page long after its screenshots and recordings have been swept.
