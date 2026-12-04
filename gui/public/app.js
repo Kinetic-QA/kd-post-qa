@@ -2033,15 +2033,31 @@ uploadNetlifyBtn.addEventListener('click', async () => {
     } else {
       uploadOutputEl.innerHTML = '';
       const label = document.createElement('p');
-      label.textContent = 'Uploaded successfully.';
+      label.textContent = data.oneDriveOk === false
+        ? 'Uploaded to Netlify, but the OneDrive upload did not finish — see below.'
+        : 'Uploaded successfully.';
       uploadOutputEl.appendChild(label);
-      const link = document.createElement('a');
-      link.href = data.url;
-      link.target = '_blank';
-      link.rel = 'noopener';
-      link.className = 'action-btn action-btn-primary';
-      link.textContent = 'Open on Netlify';
-      uploadOutputEl.appendChild(link);
+      if (data.url) {
+        const link = document.createElement('a');
+        link.href = data.url;
+        link.target = '_blank';
+        link.rel = 'noopener';
+        link.className = 'action-btn action-btn-primary';
+        link.textContent = 'Open on Netlify';
+        uploadOutputEl.appendChild(link);
+      }
+      // What happened at each destination (OneDrive folder, traces cleared…).
+      if (Array.isArray(data.notes) && data.notes.length > 0) {
+        const list = document.createElement('ul');
+        list.className = 'upload-notes';
+        for (const line of data.notes) {
+          const item = document.createElement('li');
+          item.textContent = line;
+          if (/did not finish|WARNING|could not/i.test(line)) item.classList.add('review-attention-note');
+          list.appendChild(item);
+        }
+        uploadOutputEl.appendChild(list);
+      }
       if (data.scopeNote) {
         const note = document.createElement('p');
         note.className = 'review-attention-note';
@@ -2056,7 +2072,7 @@ uploadNetlifyBtn.addEventListener('click', async () => {
     uploadOutputEl.hidden = false;
   } finally {
     uploadNetlifyBtn.disabled = false;
-    uploadNetlifyBtn.textContent = 'Upload to Netlify';
+    uploadNetlifyBtn.textContent = 'Upload (Netlify + OneDrive)';
   }
 });
 

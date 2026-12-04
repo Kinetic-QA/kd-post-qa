@@ -2122,3 +2122,12 @@ body.modal-open { overflow: hidden; }
 .jr-top .jr-note:last-of-type, .jr-top .jr-error { margin-bottom: 0; }
 .jr-label { text-transform: uppercase; letter-spacing: 0.03em; font-weight: 600; }
 .jr input[type="text"], .jr select, .jr textarea { background: #fafbfc; }
+
+/* Upload result: one line per destination step (OneDrive folder, traces…) */
+.upload-notes {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}

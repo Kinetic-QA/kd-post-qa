@@ -36,9 +36,6 @@ import { JiraClient } from '../src/jira-client';
 const { pruneOldRuns } = require('../helpers/prune-old-runs.cjs') as {
   pruneOldRuns: (brand: string, geo: string, dateStr: string, keep?: number) => void;
 };
-const { prunePassedTraces } = require('../scripts/prune-passed-traces.cjs') as {
-  prunePassedTraces: (opts: { brand: string; date: string }) => { count: number; bytes: number; log: string[] };
-};
 const { localTimeToken, localTimestampToken, localDateToken } = require('../helpers/run-token.cjs') as { localTimeToken: (d?: Date) => string; localTimestampToken: (d?: Date) => string; localDateToken: (d?: Date) => string };
 import { registerJiraCheckerRoutes } from './jira-checker';
 import { registerJiraReviewRoutes } from './jira-review';
@@ -2264,11 +2261,14 @@ function runNodeScript(scriptArgs: string[], extraEnv: Record<string, string> = 
   });
 }
 
+// One Upload button, two destinations side by side (PLAN.md: keep Netlify
+// until the team has used OneDrive for a few cycles):
+//   1. Netlify, exactly as before (skipped in STAGING, which never uploads);
+//   2. the shared OneDrive folder the results page reads — in STAGING a
+//      throwaway local folder instead (helpers/onedrive-upload.cjs).
+// Only when both finished are passed/skipped tests' traces cleared (in
+// STAGING it only reports what it would clear).
 app.post('/upload-to-netlify', async (req, res) => {
-  if (IS_STAGING) {
-    res.status(403).json({ error: stagingBlockMessage('Upload to Netlify') });
-    return;
-  }
   const brand = String(req.body?.brand ?? '');
   const dateStr = String(req.body?.dateStr ?? '');
   if (!isValidBrand(brand) || !isValidDateStr(dateStr)) {
@@ -2300,16 +2300,33 @@ app.post('/upload-to-netlify', async (req, res) => {
     return;
   }
 
-  const deploy = await runNodeScript(['deploy-dashboard.cjs'], {
-    TEST_BRAND: brand,
-    TEST_DATE: dateStr,
-    EXCEL_REPORT_FILE: excelReportFile,
+  const notes: string[] = [];
+  let deployOutput = '';
+  if (IS_STAGING) {
+    notes.push(stagingBlockMessage('Upload to Netlify', 'Netlify was skipped; the OneDrive part below went to a throwaway folder.'));
+  } else {
+    const deploy = await runNodeScript(['deploy-dashboard.cjs'], {
+      TEST_BRAND: brand,
+      TEST_DATE: dateStr,
+      EXCEL_REPORT_FILE: excelReportFile,
+      PINNED_REPORT_FOLDERS: JSON.stringify(pinnedFolders),
+    });
+    if (deploy.code !== 0) {
+      res.status(500).json({ error: 'deploy-dashboard.cjs failed.', output: deploy.output });
+      return;
+    }
+    deployOutput = deploy.output;
+  }
+
+  // Same pinned run as Netlify. A failure here is reported, not hidden, but
+  // doesn't undo the Netlify upload that already went through.
+  // Its own process: building the GIFs takes minutes per GEO and would
+  // otherwise freeze the whole GUI. brand/dateStr were validated above.
+  const oneDrive = await runNodeScript(['helpers/onedrive-upload.cjs', '--brand', brand, '--date', dateStr], {
     PINNED_REPORT_FOLDERS: JSON.stringify(pinnedFolders),
   });
-  if (deploy.code !== 0) {
-    res.status(500).json({ error: 'deploy-dashboard.cjs failed.', output: deploy.output });
-    return;
-  }
+  const oneDriveOk = oneDrive.code === 0;
+  notes.push(...oneDrive.output.split(/\r?\n/).filter(Boolean));
 
   // release-scope.json is a deliberately human-curated allowlist (see its
   // own header comment) — this deliberately does NOT auto-add brand to it,
@@ -2326,22 +2343,25 @@ app.post('/upload-to-netlify', async (req, res) => {
     // Non-fatal — the upload itself already succeeded either way.
   }
 
-  // The upload succeeded, so the traces of passed/skipped tests are no longer
-  // needed (agreed 2026-12-04, ~88% of a run's size). Failed and flaky tests
-  // keep theirs; everything else stays for Review, Triage and Earlier Runs.
-  // A failure here never turns a good upload into an error.
-  let traceNote = '';
-  try {
-    traceNote = prunePassedTraces({ brand, date: dateStr }).log.join('\n');
-  } catch (err) {
-    traceNote = `Uploaded fine, but old traces could not be cleared: ${(err as Error).message}`;
+  // Both uploads went through, so the traces of passed/skipped tests are no
+  // longer needed (agreed 2026-12-04, ~88% of a run's size). Failed and flaky
+  // tests keep theirs; everything else stays for Review, Triage and Earlier
+  // Runs. Nothing is cleared if any part of the upload failed.
+  if (oneDriveOk) {
+    const prune = await runNodeScript(['scripts/prune-passed-traces.cjs', '--brand', brand, '--date', dateStr, ...(IS_STAGING ? ['--dry-run'] : [])]);
+    notes.push(...prune.output.split(/\r?\n/).filter(Boolean));
+    if (prune.code !== 0) notes.push('Uploaded fine, but old traces could not be cleared.');
+  } else {
+    notes.push('Traces were kept because the OneDrive upload did not finish.');
   }
 
   res.json({
     success: true,
-    url: 'https://qa-automated-regression-results.netlify.app',
+    url: IS_STAGING ? null : 'https://qa-automated-regression-results.netlify.app',
     scopeNote,
-    output: `${deploy.output}\n${traceNote}`,
+    oneDriveOk,
+    notes,
+    output: [deployOutput, ...notes].filter(Boolean).join('\n'),
   });
 });
 

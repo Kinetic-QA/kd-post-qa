@@ -48,9 +48,9 @@ function parseArgs(argv) {
   return args;
 }
 
+// Thrown, not process.exit: the GUI upload calls these functions directly.
 function fail(msg) {
-  console.error(`ERROR: ${msg}`);
-  process.exit(1);
+  throw new Error(msg);
 }
 
 const stripAnsi = s => String(s ?? '').replace(/\u001b\[[0-9;]*m/g, '');
@@ -110,7 +110,10 @@ function findFfmpeg() {
 }
 
 function makeGif(ffmpeg, src, dest) {
-  const run = filter => spawnSync(ffmpeg, ['-v', 'error', '-y', '-i', src, '-vf', filter, dest], { stdio: ['ignore', 'ignore', 'pipe'] });
+  // One retry: a conversion that fails once (seen 2026-12-04, likely Windows
+  // briefly locking the file) succeeded every time when simply run again.
+  const once = filter => spawnSync(ffmpeg, ['-v', 'error', '-y', '-i', src, '-vf', filter, dest], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const run = filter => { const r = once(filter); return r.status === 0 ? r : once(filter); };
   for (const filter of GIF_FILTERS) {
     const r = run(filter);
     if (r.status !== 0) return `ffmpeg failed: ${String(r.stderr).trim().slice(0, 200)}`;
@@ -229,10 +232,12 @@ function buildRun(resultsPath, args) {
   fs.writeFileSync(reportPath, JSON.stringify(report));
 
   const total = fs.readdirSync(outDir).reduce((n, f) => n + fs.statSync(path.join(outDir, f)).size, 0);
-  console.log(`${meta.brand} ${meta.geo} ${meta.date} ${meta.run}: ${rowIndex} checks, ${counts.shots} screenshots, ${counts.videos} recordings, ${counts.gifs} GIFs`);
-  console.log(`report.json ${(fs.statSync(reportPath).size / 1024).toFixed(0)} KB; folder ${mb(total)} -> ${outDir}`);
-  for (const p of problems) console.log(`WARNING: ${p}`);
-  return problems.length;
+  const log = [
+    `${meta.brand} ${meta.geo} ${meta.date} ${meta.run}: ${rowIndex} checks, ${counts.shots} screenshots, ${counts.videos} recordings, ${counts.gifs} GIFs`,
+    `report.json ${(fs.statSync(reportPath).size / 1024).toFixed(0)} KB; folder ${mb(total)} -> ${outDir}`,
+    ...problems.map(p => `WARNING: ${p}`),
+  ];
+  return { log, problems, bytes: total };
 }
 
 // Combined day report: every GEO's checks in one file, geo "all". Each check
@@ -267,9 +272,22 @@ function combine(outPath, inputs) {
   };
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   fs.writeFileSync(outPath, JSON.stringify(report));
-  console.log(`Combined ${inputs.length} GEO report(s) -> ${outPath} (${report.specs.reduce((n, s) => n + s.tests.length, 0)} checks)`);
+  return `Combined ${inputs.length} GEO report(s) -> ${outPath} (${report.specs.reduce((n, s) => n + s.tests.length, 0)} checks)`;
 }
 
-const args = parseArgs(process.argv.slice(2));
-if (args.combine) combine(args._[0], args._.slice(1));
-else process.exitCode = buildRun(args._[0], args) > 0 ? 2 : 0;
+module.exports = { buildRun, combine };
+
+if (require.main === module) {
+  try {
+    const args = parseArgs(process.argv.slice(2));
+    if (args.combine) console.log(combine(args._[0], args._.slice(1)));
+    else {
+      const { log, problems } = buildRun(args._[0], args);
+      for (const line of log) console.log(line);
+      process.exitCode = problems.length > 0 ? 2 : 0;
+    }
+  } catch (err) {
+    console.error(`ERROR: ${err.message}`);
+    process.exit(1);
+  }
+}

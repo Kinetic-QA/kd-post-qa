@@ -23,6 +23,8 @@ const fs = require('fs');
 }
 const path = require('path');
 const { spawnSync } = require('child_process');
+// ONEDRIVE_QA_DIR (where the shared OneDrive folder is synced) lives in .env.
+require('dotenv').config({ path: path.join(__dirname, '.env') });
 
 const ROOT = __dirname;
 const TEST_REPORTS = path.join(ROOT, 'Test Reports');
@@ -70,20 +72,34 @@ function run(cmd, extraEnv = {}) {
 
   run('node dashboard/build-data.cjs');
 
-  // After each brand's upload succeeds (run() stops everything on a failure,
-  // so nothing is removed for a brand that didn't upload), remove the traces
-  // of tests that passed or were skipped. Failed and flaky tests keep theirs.
-  // --keep-traces skips this, e.g. when debugging a run.
+  // Per brand: Netlify (unchanged; run() stops everything on a failure), then
+  // the shared OneDrive folder (newest run per GEO for the date, the same rule
+  // the Netlify upload uses here). Only when both went through are the traces
+  // of passed/skipped tests removed; failed and flaky tests keep theirs.
+  // --keep-traces skips that step, e.g. when debugging a run.
   const keepTraces = process.argv.includes('--keep-traces');
   const { prunePassedTraces } = require('./scripts/prune-passed-traces.cjs');
+  const { uploadToOneDrive } = require('./helpers/onedrive-upload.cjs');
+  const oneDriveFailed = [];
   for (const brand of brands) {
     run('node deploy-dashboard.cjs', { TEST_BRAND: brand, TEST_DATE: dateStr });
+    try {
+      for (const line of uploadToOneDrive({ brand, date: dateStr, reportsRoot: TEST_REPORTS }).log) console.log(line);
+    } catch (err) {
+      console.error(`\n${brand}: OneDrive upload did not finish: ${err.message}\nTraces for ${brand} were kept.`);
+      oneDriveFailed.push(brand);
+      continue;
+    }
     if (keepTraces) continue;
     for (const line of prunePassedTraces({ root: TEST_REPORTS, brand, date: dateStr }).log) console.log(line);
   }
 
   console.log(
     `\nDone — uploaded ${brands.length} brand(s) for ${dateStr} to ` +
-    `https://qa-automated-regression-results.netlify.app`
+    `https://qa-automated-regression-results.netlify.app` +
+    (oneDriveFailed.length
+      ? `\nOneDrive did NOT finish for: ${oneDriveFailed.join(', ')} (see the messages above).`
+      : `\nAlso uploaded to the shared OneDrive folder.`)
   );
+  if (oneDriveFailed.length) process.exitCode = 1;
 })();
