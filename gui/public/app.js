@@ -202,9 +202,32 @@ fetch('/meta')
     populateSpecChecks(meta.specs);
   });
 
-// Test Cases: one tick box per spec, grouped by tier. Everything starts ticked
-// (the old "All Tests" default); untick what you don't want, or Deselect all
-// and tick just the few you need. All ticked = the normal full run.
+// Test Cases: a dropdown field (like Brand/Device) whose list has one tick box
+// per spec, grouped by tier. Everything starts ticked (the old "All Tests"
+// default); untick what you don't want, or Deselect all and tick just the few
+// you need. All ticked = the normal full run. The field itself shows a short
+// summary ("All tests (28)", "Login, Search", "5 of 28 selected").
+const specPickerEl = document.getElementById('spec-picker');
+const specPickerBtn = document.getElementById('spec-picker-btn');
+const specPanelEl = document.getElementById('spec-panel');
+const specSummaryEl = document.getElementById('spec-summary');
+
+function setSpecPanelOpen(open) {
+  specPanelEl.hidden = !open;
+  specPickerBtn.setAttribute('aria-expanded', String(open));
+}
+
+specPickerBtn.addEventListener('click', () => setSpecPanelOpen(specPanelEl.hidden));
+document.addEventListener('click', e => {
+  if (!specPanelEl.hidden && !specPickerEl.contains(e.target)) setSpecPanelOpen(false);
+});
+specPickerEl.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !specPanelEl.hidden) {
+    setSpecPanelOpen(false);
+    specPickerBtn.focus();
+  }
+});
+
 const SPEC_TIER_TITLES = {
   p1: 'Priority 1',
   p2: 'Priority 2',
@@ -214,49 +237,53 @@ const SPEC_TIER_TITLES = {
   'v-p3': 'Visual — Priority 3',
 };
 
-function populateSpecChecks(specs) {
+function populateSpecChecks(allSpecs) {
   specChecksEl.innerHTML = '';
+  // "Select all" is the full run, so there is never an "All Tests" option
+  // (an older server sent one as '__all__').
+  const specs = allSpecs.filter(s => s.value !== '__all__');
   const tiers = [...new Set(specs.map(s => s.tier))];
   for (const tier of tiers) {
     const group = document.createElement('div');
     const title = document.createElement('div');
     title.className = 'spec-tier-title';
     title.textContent = SPEC_TIER_TITLES[tier] ?? tier;
-    const chips = document.createElement('div');
-    chips.className = 'geo-checks';
+    group.appendChild(title);
     for (const spec of specs.filter(s => s.tier === tier)) {
       const label = document.createElement('label');
-      label.className = 'geo-check checked';
+      label.className = 'spec-option';
       const input = document.createElement('input');
       input.type = 'checkbox';
       input.value = spec.value;
       input.checked = true;
+      input.dataset.label = spec.label;
       label.appendChild(input);
       label.append(spec.label);
-      input.addEventListener('change', () => {
-        label.classList.toggle('checked', input.checked);
-        updateSpecCount();
-      });
-      chips.appendChild(label);
+      input.addEventListener('change', updateSpecCount);
+      group.appendChild(label);
     }
-    group.append(title, chips);
     specChecksEl.appendChild(group);
   }
   updateSpecCount();
 }
 
 function setAllSpecs(checked) {
-  for (const input of specChecksEl.querySelectorAll('input[type="checkbox"]')) {
-    input.checked = checked;
-    input.closest('label').classList.toggle('checked', checked);
-  }
+  for (const input of specChecksEl.querySelectorAll('input[type="checkbox"]')) input.checked = checked;
   updateSpecCount();
 }
 
 function updateSpecCount() {
   const total = specChecksEl.querySelectorAll('input[type="checkbox"]').length;
-  const picked = selectedSpecs().length;
-  specCountEl.textContent = picked === total ? `All ${total} selected` : `${picked} of ${total} selected`;
+  const picked = [...specChecksEl.querySelectorAll('input:checked')];
+  specCountEl.textContent = `${picked.length} of ${total} selected`;
+  // Short summary on the closed field: names when only a couple are picked.
+  let summary;
+  if (picked.length === total) summary = `All ${total} selected`;
+  else if (picked.length === 0) summary = 'No tests selected';
+  else if (picked.length <= 2) summary = picked.map(i => i.dataset.label).join(', ');
+  else summary = `${picked.length} of ${total} selected`;
+  specSummaryEl.textContent = summary;
+  specPickerBtn.title = picked.length && picked.length < total ? picked.map(i => i.dataset.label).join(', ') : '';
 }
 
 function selectedSpecs() {
