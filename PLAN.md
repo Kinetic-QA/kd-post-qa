@@ -1565,3 +1565,89 @@ Because every `report.json` is kept, the page can show each check's result acros
 ---
 
 *Findings added by: Claude (Cowork) — 2026-12-04 (delete local after upload, combined report, retention)*
+
+---
+
+## Bug: data.json Drops a Country When a Day Has Several Runs — Claude (Cowork) — 2026-12-04 (fifth entry)
+
+Found by the first two-country upload test. Not yet fixed.
+
+### What happens
+
+SC on 2026-12-04. UK was run at 18:04 and uploaded. ES and IE were run at 18:42
+and uploaded. After the second upload, UK disappeared from the dashboard.
+
+Three workbooks exist in `combined-reports/`, and their sheets are:
+
+| Workbook | Sheets |
+|---|---|
+| `SC-2026-12-04-18-04-28.xlsx` | Summary, **UK** |
+| `SC-2026-12-04-18-20-38.xlsx` | Summary, IE, ES |
+| `SC-2026-12-04-18-42-05.xlsx` | Summary, IE, ES |
+
+`data.json` came out with 2 entries for that date, IE and ES. It should have 3.
+Its test records for the date are 4 IE + 4 ES, no UK.
+
+### Root cause
+
+`data.json` is rebuilt from scratch on every upload and overwrites the previous
+file. That alone would not lose UK, because the rebuild scans every workbook on
+disk. The loss comes from the pin.
+
+`dashboard/build-data.cjs` line 89:
+
+```js
+const isOtherRunOfPinnedDay = (brand, date, file) =>
+  Boolean(PINNED_MATCH) && brand === PINNED_MATCH[1] && date === PINNED_MATCH[2]
+  && file !== `${PINNED_RUN_FILE}.xlsx`;
+```
+
+The pin is keyed on **brand + date only**. Uploading the 18:42 run sets
+`PINNED_RUN_FILE=SC-2026-12-04-18-42-05`, which discards every other workbook
+for SC on that date — including the 18:04 one, the only place the UK run exists.
+
+The pin was added for a real reason: to stop double-counting when the same
+country is run twice in a day (confirmed on SC ES 2026-09-09, which appeared
+twice). That protection must stay. It simply assumed one run per day covers one
+set of countries.
+
+### The rule it should follow
+
+Keep one result per **brand + date + country**. The pin decides the winner when
+the same country ran more than once. It must never discard a country that only
+ran once.
+
+### Fix
+
+1. Read the pinned workbook's sheet names once at startup into `PINNED_GEOS`,
+   ignoring the `Summary` sheet and stripping any trailing `-mobile`.
+2. Lines 89 and 226: stop skipping the whole non-pinned workbook. While reading
+   it, skip only the sheets whose country is in `PINNED_GEOS`. Sheets for
+   countries the pinned workbook does not contain must still be read.
+3. Line 126, the loose per-country workbook branch: skip only when that
+   directory's country is in `PINNED_GEOS`, not for the whole pinned
+   brand + date.
+4. Line 440, the `isPinned` predicate passed to `mergeWithLive`: match on
+   brand + date + country, not brand + date.
+
+### Definition of done
+
+- [ ] Rebuilding with `PINNED_RUN_FILE=SC-2026-12-04-18-42-05` gives 3 entries
+      for 2026-12-04 — UK, IE and ES — and 12 test records, 4 per country.
+- [ ] SC ES still appears once, not twice, with that same pin set, even though
+      `SC-2026-12-04-18-20-38.xlsx` also contains ES.
+- [ ] A country that ran only once on a date is never dropped, whatever else
+      ran that day.
+
+### Not affected
+
+OneDrive is correct and nothing was lost. `Data/SC/2026-12-04/UK/`, `IE/` and
+`ES/` all hold their `report.json`, screenshots, GIFs and recordings, and the
+combined report at `Data/SC/2026-12-04/report.json` contains all three
+countries. Per-run `report.json` files are never overwritten — each lives in
+its own folder. This is the dashboard index only; the upload and the report
+builder both worked.
+
+---
+
+*Findings added by: Claude (Cowork) — 2026-12-04 (data.json drops a country on multi-run days)*
