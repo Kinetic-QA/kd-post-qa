@@ -186,15 +186,21 @@
               <option value="both">Desktop + Mobile</option>
             </select>
           </div>
-          <div class="field">
-            <label for="spec-select">Test Case</label>
-            <select id="spec-select"></select>
-          </div>
         </div>
 
         <div class="field">
           <label>GEOs</label>
           <div id="geo-checks" class="geo-checks"></div>
+        </div>
+
+        <div class="field">
+          <div class="spec-picker-head">
+            <label>Test Cases</label>
+            <span id="spec-count" class="spec-count"></span>
+            <button type="button" id="spec-select-all" class="spec-bulk-btn">Select all</button>
+            <button type="button" id="spec-deselect-all" class="spec-bulk-btn">Deselect all</button>
+          </div>
+          <div id="spec-checks" class="spec-checks"></div>
         </div>
 
         <div class="run-actions">
@@ -230,7 +236,7 @@
           <span class="icon">&#128337;</span>
           <h2>Earlier Runs</h2>
         </div>
-        <p class="review-noticed-intro">Reloaded the page? Pick a finished run to bring back its Review and Upload to Netlify buttons.</p>
+        <p class="review-noticed-intro">Reloaded the page? Pick a finished run to bring back its Review and Upload buttons.</p>
         <div class="results-body">
           <select id="earlier-runs-select"></select>
           <button id="earlier-runs-load-btn" class="action-btn">Load</button>
@@ -262,7 +268,7 @@
             <div id="review-noticed-list"></div>
           </div>
           <div class="review-actions">
-            <button id="upload-netlify-btn" class="action-btn action-btn-primary">Upload to Netlify</button>
+            <button id="upload-btn" class="action-btn action-btn-primary">Upload to OneDrive</button>
             <button id="review-cancel-btn" class="action-btn">Cancel</button>
           </div>
         </div>

@@ -1,6 +1,7 @@
 const brandSelect = document.getElementById('brand-select');
 const deviceSelect = document.getElementById('device-select');
-const specSelect = document.getElementById('spec-select');
+const specChecksEl = document.getElementById('spec-checks');
+const specCountEl = document.getElementById('spec-count');
 const geoChecksEl = document.getElementById('geo-checks');
 const runBtn = document.getElementById('run-btn');
 const stopBtn = document.getElementById('stop-btn');
@@ -16,7 +17,7 @@ const statusDetailEl = document.getElementById('status-detail');
 const reportLinkEl = document.getElementById('report-link');
 const excelLinkEl = document.getElementById('excel-link');
 const reviewBtn = document.getElementById('review-btn');
-const uploadNetlifyBtn = document.getElementById('upload-netlify-btn');
+const uploadBtn = document.getElementById('upload-btn');
 const reviewCancelBtn = document.getElementById('review-cancel-btn');
 const reviewOutputEl = document.getElementById('review-output');
 const reviewSummaryEl = document.getElementById('review-summary');
@@ -33,7 +34,7 @@ const triageTableBodyEl = document.getElementById('triage-table-body');
 let geosByBrand = {};
 // Captured from the 'all-done' SSE event — the run session itself is
 // deleted server-side right after that event fires, so this is the only
-// place Review/Upload-to-Netlify can still get brand/date from afterward.
+// place Review/Upload can still get brand/date from afterward.
 let lastRunBrand = null;
 let lastRunDateStr = null;
 // Which exact run finished (its combined workbook name + each GEO's report folder) — sent with the
@@ -178,14 +179,14 @@ fetch('/meta')
     geosByBrand = meta.geosByBrand;
 
     // STAGING copy: an unmistakable banner + tab title, so it is never confused
-    // with the live GUI. Staging posts nothing to Slack, Netlify or Jira.
+    // with the live GUI. Staging posts nothing to Slack, the shared OneDrive folder or Jira.
     if (meta.staging) {
       const banner = document.getElementById('staging-banner');
       banner.hidden = false;
       banner.classList.toggle('staging-banner-jira', Boolean(meta.staging.jiraWrites));
       banner.textContent = meta.staging.jiraWrites
-        ? `STAGING — branch ${meta.staging.branch} — JIRA WRITES ARE ON. Slack and Netlify are off.`
-        : `STAGING — branch ${meta.staging.branch} — nothing here posts to Slack, Netlify or Jira.`;
+        ? `STAGING — branch ${meta.staging.branch} — JIRA WRITES ARE ON. Slack and the shared OneDrive folder are off.`
+        : `STAGING — branch ${meta.staging.branch} — nothing here posts to Slack, the shared OneDrive folder or Jira.`;
       if (meta.staging.simulate) banner.textContent += ` SIMULATING raw key "${meta.staging.simulate}" on AB registration runs.`;
       document.title = `STAGING · ${document.title}`;
     }
@@ -198,13 +199,72 @@ fetch('/meta')
     }
     populateGeoChecks(brandSelect.value);
 
-    for (const spec of meta.specs) {
-      const option = document.createElement('option');
-      option.value = spec.value;
-      option.textContent = spec.label;
-      specSelect.appendChild(option);
-    }
+    populateSpecChecks(meta.specs);
   });
+
+// Test Cases: one tick box per spec, grouped by tier. Everything starts ticked
+// (the old "All Tests" default); untick what you don't want, or Deselect all
+// and tick just the few you need. All ticked = the normal full run.
+const SPEC_TIER_TITLES = {
+  p1: 'Priority 1',
+  p2: 'Priority 2',
+  p3: 'Priority 3',
+  'v-p1': 'Visual — Priority 1',
+  'v-p2': 'Visual — Priority 2',
+  'v-p3': 'Visual — Priority 3',
+};
+
+function populateSpecChecks(specs) {
+  specChecksEl.innerHTML = '';
+  const tiers = [...new Set(specs.map(s => s.tier))];
+  for (const tier of tiers) {
+    const group = document.createElement('div');
+    const title = document.createElement('div');
+    title.className = 'spec-tier-title';
+    title.textContent = SPEC_TIER_TITLES[tier] ?? tier;
+    const chips = document.createElement('div');
+    chips.className = 'geo-checks';
+    for (const spec of specs.filter(s => s.tier === tier)) {
+      const label = document.createElement('label');
+      label.className = 'geo-check checked';
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.value = spec.value;
+      input.checked = true;
+      label.appendChild(input);
+      label.append(spec.label);
+      input.addEventListener('change', () => {
+        label.classList.toggle('checked', input.checked);
+        updateSpecCount();
+      });
+      chips.appendChild(label);
+    }
+    group.append(title, chips);
+    specChecksEl.appendChild(group);
+  }
+  updateSpecCount();
+}
+
+function setAllSpecs(checked) {
+  for (const input of specChecksEl.querySelectorAll('input[type="checkbox"]')) {
+    input.checked = checked;
+    input.closest('label').classList.toggle('checked', checked);
+  }
+  updateSpecCount();
+}
+
+function updateSpecCount() {
+  const total = specChecksEl.querySelectorAll('input[type="checkbox"]').length;
+  const picked = selectedSpecs().length;
+  specCountEl.textContent = picked === total ? `All ${total} selected` : `${picked} of ${total} selected`;
+}
+
+function selectedSpecs() {
+  return [...specChecksEl.querySelectorAll('input:checked')].map(i => i.value);
+}
+
+document.getElementById('spec-select-all').addEventListener('click', () => setAllSpecs(true));
+document.getElementById('spec-deselect-all').addEventListener('click', () => setAllSpecs(false));
 
 brandSelect.addEventListener('change', () => populateGeoChecks(brandSelect.value));
 
@@ -855,6 +915,12 @@ runBtn.addEventListener('click', () => {
     setStatus(statusEl, 'Pick at least one GEO', 'failed');
     return;
   }
+  const specs = selectedSpecs();
+  if (specs.length === 0) {
+    setStatus(statusEl, 'Pick at least one test case', 'failed');
+    return;
+  }
+  const allSpecsPicked = specs.length === specChecksEl.querySelectorAll('input[type="checkbox"]').length;
 
   runSessionId = null;
   runSteps = geos.map(geo => ({ geo, status: 'pending' }));
@@ -883,7 +949,8 @@ runBtn.addEventListener('click', () => {
     brand,
     geos: geos.join(','),
     device: deviceSelect.value,
-    spec: specSelect.value,
+    // '__all__' keeps a full run identical to before (whole tier folders).
+    spec: allSpecsPicked ? '__all__' : specs.join(','),
   });
 
   let source = new EventSource(`/run?${params.toString()}`);
@@ -1064,7 +1131,7 @@ stopBtn.addEventListener('click', () => {
   fetch(`/run/${runSessionId}/stop`, { method: 'POST' }).catch(() => {});
 });
 
-// Upload to Netlify and Cancel only ever exist inside the Review output —
+// Upload and Cancel only ever exist inside the Review output —
 // there's nothing to upload until Review has actually run, and Cancel backs
 // all the way out of that decision, not just this one panel.
 function resetReviewPanel() {
@@ -2014,34 +2081,44 @@ reviewBtn.addEventListener('click', async () => {
   }
 });
 
-uploadNetlifyBtn.addEventListener('click', async () => {
+uploadBtn.addEventListener('click', async () => {
   if (!lastRunBrand || !lastRunDateStr) return;
-  uploadNetlifyBtn.disabled = true;
-  uploadNetlifyBtn.textContent = 'Uploading…';
+  uploadBtn.disabled = true;
+  uploadBtn.textContent = 'Uploading… (a few minutes per country)';
   uploadOutputEl.hidden = true;
   uploadOutputEl.classList.remove('error');
+  // One line per step (OneDrive folder written, traces cleared…).
+  const appendNotes = notes => {
+    if (!Array.isArray(notes) || notes.length === 0) return;
+    const list = document.createElement('ul');
+    list.className = 'upload-notes';
+    for (const line of notes) {
+      const item = document.createElement('li');
+      item.textContent = line;
+      if (/did not finish|WARNING|could not/i.test(line)) item.classList.add('review-attention-note');
+      list.appendChild(item);
+    }
+    uploadOutputEl.appendChild(list);
+  };
   try {
-    const res = await fetch('/upload-to-netlify', {
+    const res = await fetch('/upload', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ brand: lastRunBrand, dateStr: lastRunDateStr, ...(lastRunRef ?? {}) }),
     });
     const data = await res.json();
+    uploadOutputEl.innerHTML = '';
     if (!res.ok) {
-      uploadOutputEl.textContent = data.error ?? 'Upload failed.';
+      const label = document.createElement('p');
+      label.textContent = data.error ?? 'Upload failed.';
+      uploadOutputEl.appendChild(label);
+      appendNotes(data.notes);
       uploadOutputEl.classList.add('error');
     } else {
-      uploadOutputEl.innerHTML = '';
       const label = document.createElement('p');
-      label.textContent = 'Uploaded successfully.';
+      label.textContent = 'Uploaded to OneDrive. The QA Automated Regression page shows it on its next refresh.';
       uploadOutputEl.appendChild(label);
-      const link = document.createElement('a');
-      link.href = data.url;
-      link.target = '_blank';
-      link.rel = 'noopener';
-      link.className = 'action-btn action-btn-primary';
-      link.textContent = 'Open on Netlify';
-      uploadOutputEl.appendChild(link);
+      appendNotes(data.notes);
       if (data.scopeNote) {
         const note = document.createElement('p');
         note.className = 'review-attention-note';
@@ -2055,8 +2132,8 @@ uploadNetlifyBtn.addEventListener('click', async () => {
     uploadOutputEl.classList.add('error');
     uploadOutputEl.hidden = false;
   } finally {
-    uploadNetlifyBtn.disabled = false;
-    uploadNetlifyBtn.textContent = 'Upload to Netlify';
+    uploadBtn.disabled = false;
+    uploadBtn.textContent = 'Upload to OneDrive';
   }
 });
 

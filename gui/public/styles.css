@@ -1372,6 +1372,68 @@ body {
   color: var(--accent-orange-dark);
 }
 
+/* Test Cases picker — same chips as the GEOs, grouped by priority tier */
+.spec-picker-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.spec-picker-head label {
+  margin-bottom: 0;
+}
+
+.spec-count {
+  font-size: 12px;
+  color: var(--text-secondary, #6b7280);
+}
+
+.spec-bulk-btn {
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.spec-bulk-btn:hover {
+  border-color: var(--accent-orange);
+  color: var(--accent-orange-dark);
+}
+
+.spec-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+/* `.field label` would otherwise make the test names uppercase block text */
+.spec-checks .geo-check {
+  display: inline-flex;
+  margin-bottom: 0;
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--text-primary);
+}
+
+.spec-checks .geo-check.checked {
+  color: var(--accent-orange-dark);
+}
+
+.spec-tier-title {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary, #6b7280);
+  margin-bottom: 6px;
+}
+
 /* Combined-run step tracker */
 .multi-steps {
   display: flex;
@@ -2122,3 +2184,12 @@ body.modal-open { overflow: hidden; }
 .jr-top .jr-note:last-of-type, .jr-top .jr-error { margin-bottom: 0; }
 .jr-label { text-transform: uppercase; letter-spacing: 0.03em; font-weight: 600; }
 .jr input[type="text"], .jr select, .jr textarea { background: #fafbfc; }
+
+/* Upload result: one line per destination step (OneDrive folder, traces…) */
+.upload-notes {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}

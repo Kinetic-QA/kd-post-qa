@@ -246,19 +246,39 @@ function humanizeSpecName(file: string): string {
     .join(' ');
 }
 
-function discoverSpecs(): Array<{ value: string; label: string }> {
-  const specs: Array<{ value: string; label: string }> = [];
+// Every runnable spec, tagged with its tier so the Run Configuration can show
+// them as tick boxes grouped p1/p2/p3/v-p1 (functional first, visual last —
+// the same order a full run uses). Ticking all of them is the old "All Tests".
+type SpecOption = { value: string; label: string; tier: string };
+
+function discoverSpecs(): SpecOption[] {
+  const specs: SpecOption[] = [];
   for (const tier of [...TEST_TIERS, ...VISUAL_TIERS]) {
     const dir = path.join(process.cwd(), 'tests', tier);
     if (!fs.existsSync(dir)) continue;
+    const inTier: SpecOption[] = [];
     for (const file of fs.readdirSync(dir)) {
       if (!file.endsWith('.spec.ts')) continue;
-      specs.push({ value: `tests/${tier}/${file}`, label: humanizeSpecName(file) });
+      inTier.push({ value: `tests/${tier}/${file}`, label: humanizeSpecName(file), tier });
     }
+    inTier.sort((a, b) => a.label.localeCompare(b.label));
+    specs.push(...inTier);
   }
-  specs.sort((a, b) => a.label.localeCompare(b.label));
-  specs.unshift({ value: ALL_SPECS_VALUE, label: 'All Tests' });
   return specs;
+}
+
+// /run's `spec` is either ALL_SPECS_VALUE or a comma-separated list of spec
+// paths from discoverSpecs(). Returns null when anything in it is unknown or
+// nothing was picked. Picking every spec one by one is treated as a full run,
+// so it runs exactly the same command as before (whole tier folders).
+function parseSpecSelection(raw: string): string[] | null {
+  const available = discoverSpecs().map(s => s.value);
+  if (raw === ALL_SPECS_VALUE) return [ALL_SPECS_VALUE];
+  const picked = [...new Set(raw.split(',').map(s => s.trim()).filter(Boolean))];
+  if (picked.length === 0 || !picked.every(s => available.includes(s))) return null;
+  if (available.every(s => picked.includes(s))) return [ALL_SPECS_VALUE];
+  // Keep the discoverSpecs() order: functional tiers before visual ones.
+  return available.filter(s => picked.includes(s));
 }
 
 function geosByBrand(): Record<string, string[]> {
@@ -1363,7 +1383,8 @@ type MultiSession = {
   brand: string;
   geos: string[];
   device: string;
-  spec: string;
+  // [ALL_SPECS_VALUE] for a full run, otherwise the picked spec paths.
+  specs: string[];
   dateStr: string;
   excelReportFile: string;
   // Exact report-<port> folder each GEO's run produced in THIS session, so
@@ -1448,9 +1469,9 @@ function runNextGeo(session: MultiSession): void {
   // to. Functional tiers listed before visual ones so functional finishes
   // first on a single-worker run (playwright.config.ts: workers: 1) — the
   // team wants functional coverage confirmed before visual runs at all.
-  const specArgs = session.spec === ALL_SPECS_VALUE
+  const specArgs = session.specs.includes(ALL_SPECS_VALUE)
     ? [...TEST_TIERS, ...VISUAL_TIERS].map(tier => `tests/${tier}`)
-    : [session.spec];
+    : session.specs;
 
   // Markets with no live site yet (brand-urls.ts's liveUrl: null) only have a QA environment to test against — playwright.config.ts
   // defaults TEST_ENV to 'live', so without this the run fails instantly with
@@ -2261,11 +2282,13 @@ function runNodeScript(scriptArgs: string[], extraEnv: Record<string, string> = 
   });
 }
 
-app.post('/upload-to-netlify', async (req, res) => {
-  if (IS_STAGING) {
-    res.status(403).json({ error: stagingBlockMessage('Upload to Netlify') });
-    return;
-  }
+// Upload = the shared OneDrive folder the QA Automated Regression page reads
+// (helpers/onedrive-upload.cjs). Netlify is no longer uploaded to (Reeve,
+// 2026-12-04); the old Netlify site stays online with its history. In
+// STAGING the files go to a throwaway local folder instead. Only when the
+// upload finished are passed/skipped tests' traces cleared (in STAGING it
+// only reports what it would clear).
+app.post('/upload', async (req, res) => {
   const brand = String(req.body?.brand ?? '');
   const dateStr = String(req.body?.dateStr ?? '');
   if (!isValidBrand(brand) || !isValidDateStr(dateStr)) {
@@ -2297,14 +2320,18 @@ app.post('/upload-to-netlify', async (req, res) => {
     return;
   }
 
-  const deploy = await runNodeScript(['deploy-dashboard.cjs'], {
-    TEST_BRAND: brand,
-    TEST_DATE: dateStr,
-    EXCEL_REPORT_FILE: excelReportFile,
+  // Its own process: building the GIFs takes minutes per GEO and would
+  // otherwise freeze the whole GUI. brand/dateStr were validated above.
+  const oneDrive = await runNodeScript(['helpers/onedrive-upload.cjs', '--brand', brand, '--date', dateStr], {
     PINNED_REPORT_FOLDERS: JSON.stringify(pinnedFolders),
   });
-  if (deploy.code !== 0) {
-    res.status(500).json({ error: 'deploy-dashboard.cjs failed.', output: deploy.output });
+  const notes = oneDrive.output.split(/\r?\n/).filter(Boolean);
+  if (oneDrive.code !== 0) {
+    res.status(500).json({
+      error: 'The upload to OneDrive did not finish. Nothing was cleaned up on this computer.',
+      notes,
+      output: oneDrive.output,
+    });
     return;
   }
 
@@ -2323,11 +2350,19 @@ app.post('/upload-to-netlify', async (req, res) => {
     // Non-fatal — the upload itself already succeeded either way.
   }
 
+  // The upload went through, so the traces of passed/skipped tests are no
+  // longer needed (agreed 2026-12-04, ~88% of a run's size). Failed and flaky
+  // tests keep theirs; everything else stays for Review, Triage and Earlier
+  // Runs.
+  const prune = await runNodeScript(['scripts/prune-passed-traces.cjs', '--brand', brand, '--date', dateStr, ...(IS_STAGING ? ['--dry-run'] : [])]);
+  notes.push(...prune.output.split(/\r?\n/).filter(Boolean));
+  if (prune.code !== 0) notes.push('Uploaded fine, but old traces could not be cleared.');
+
   res.json({
     success: true,
-    url: 'https://qa-automated-regression-results.netlify.app',
     scopeNote,
-    output: deploy.output,
+    notes,
+    output: notes.join('\n'),
   });
 });
 
@@ -2388,13 +2423,12 @@ app.get('/run', (req, res) => {
   const brand = String(req.query.brand ?? '');
   const geos = String(req.query.geos ?? '').split(',').map(g => g.trim()).filter(Boolean);
   const device = String(req.query.device ?? '');
-  const spec = String(req.query.spec ?? '');
+  const specs = parseSpecSelection(String(req.query.spec ?? ''));
 
   const validGeos = geos.length > 0 && geos.every(geo => BRAND_URLS.some(e => e.brand === brand && e.geo === geo));
   const validDevice = device === 'desktop' || device === 'mobile' || device === 'both';
-  const validSpec = discoverSpecs().some(s => s.value === spec);
 
-  if (!validGeos || !validDevice || !validSpec) {
+  if (!validGeos || !validDevice || !specs) {
     res.status(400).json({ error: 'Invalid brand/geos/device/spec combination.' });
     return;
   }
@@ -2419,7 +2453,7 @@ app.get('/run', (req, res) => {
     brand,
     geos,
     device,
-    spec,
+    specs,
     dateStr,
     // Brand+date+runToken — still easy to pair with the merged HTML report
     // by brand/date, just no longer collides across separate same-day runs.

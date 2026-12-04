@@ -946,3 +946,612 @@ Full suite re-run clean: **18 passed, 0 failed, 6 skipped** (same 6 genuine GEO 
 ---
 
 *Findings added by: Claude CLI — 2026-07-22 (MC/CA correction)*
+
+---
+
+## Results Hosting — Moving from Netlify to the QA Test Center page + OneDrive — Claude (Cowork) — 2026-11-17
+
+**For Claude CLI:** Reeve and Claude (Cowork) agreed a new direction for where results live. You build the results logic (`dashboard/build-data.cjs`, `upload-todays-results.cjs`, `deploy-dashboard.cjs`, `gui/server.ts`), so read this before changing any of it. Nothing in this section is built yet unless it says so. Do not invent behaviour that is not written here or in the Confluence kits linked in the project description; read those first.
+
+### Where we are going
+- The **QA Test Center page in Claude** (a hosted artifact) becomes the place to see results. The Netlify results site (`qa-automated-regression-results.netlify.app`) is being retired.
+- Screenshots, Playwright reports and recordings are stored on **OneDrive** in a fixed folder layout: `Brand/Country/Day/Run`.
+- "Open report" links will eventually point to OneDrive instead of Netlify.
+
+### What stays the same for now
+- **Both machines (laptop and desktop) keep uploading results to Netlify** until the replacement works. Netlify is the one place where runs from different machines are combined, because `Test Reports/`, `*.xlsx` and `dashboard/public/data.json` are gitignored and exist per machine.
+- After a batch of runs, the page's built-in data is refreshed from Netlify's `data.json` by hand.
+- **Do not switch Netlify off** until (a) run counts reach the page without anyone pasting data, and (b) the "Open report" links open properly from OneDrive.
+
+### Proposed, not built (step 3a)
+Every run uploads one small record: brand, country, day, UTC run time, machine name, passed, failed, flaky, skipped, and failing test names. The page applies the one-run-per-brand-country-day rule in one place. The page has a built-in results store (path `results`; viewers can read, writing needs admin rights) that is not used yet.
+
+### Open items
+- [ ] Design the run record and the upload step so a run writes its counts to the page's results store (needs a check that the store works for this).
+- [ ] Test that a Playwright HTML report opens in OneDrive. As far as we know OneDrive downloads `index.html` instead of showing it; untested.
+- [ ] Confirm the hosted page can show OneDrive links to every viewer.
+- [ ] Store run times in UTC and add the machine name, so ties between two machines in different timezones pick the right run (run times are currently stored as local clock time with no timezone).
+- [ ] Make the live GUI and `build-data.cjs` apply the same dedupe, or label the GUI as "all runs".
+- [ ] Decide the Overview badge: match the headline failure count, or keep distinct failing checks with a hover label.
+
+### Counting rules to keep (read from `build-data.cjs` and `gui/server.ts`)
+- **One run per brand, country and day:** `keepFullRunPerGeoDay` keeps the run with the most tests; the newest wins a tie. Desktop and mobile sheets (e.g. ES and ES-mobile) fold into one country.
+- **Headline pass rate:** passed / (passed + failed + flaky). Skipped is left out. The headline uses each brand's most recent run day only.
+- **Per-brand pass rate in `data.json`:** (passed + skipped) / total, so skipped counts as passed.
+- **Scope:** only brands in `dashboard/release-scope.json` and runs on or after its `sinceDate` reach `data.json`.
+- **The live GUI does not dedupe or apply the scope filter**, so its totals can be higher than `data.json` for the same files. Example checked on 2026-11-17: I36 on 2026-09-03 is 10 failed in `data.json` (the main workbook `combined-reports/I36-2026-09-03.xlsx`: 288 checks, 196 passed, 10 failed, 82 skipped, 15 flaky). The live dashboard shows 13 because `Test Reports/I36/` also holds same-day re-run workbooks (COM, ES, UK) that add 3 more failed.
+
+### Numbers as of 2026-11-17 (Netlify `data.json`, generated 09:53 UTC)
+10 runs, 393 tests, 386 passed, 6 failed, 1 flaky, 98.2%. This merges the desktop's runs with 7 runs that only existed on the laptop.
+
+---
+
+*Findings added by: Claude (Cowork) — 2026-11-17 (results hosting migration)*
+
+---
+
+## Single-File OneDrive Report — Pilot on One Spec — Claude (Cowork) — 2026-12-01
+
+**For Claude CLI:** read `AGENT-STANDARDS.md` before starting. This is a **pilot on one spec only** — build it, prove it opens from OneDrive, stop there. Do not wire it into the normal run pipeline yet, and do not change anything Netlify does today. Everything below was measured on 2026-12-01, not assumed.
+
+### Why this exists
+
+Netlify is being retired. The numbers go to the QA Test Center page in Claude; the evidence (screenshots, videos, reports) goes to OneDrive, in `QA Files - Shared / QA Automated Regression / Data`. The 12 brand folders already exist there: GC, I36, LMS, LP, MC, PC, PSC, PSL, SC, SG, SNG, ZI.
+
+### What was tested on OneDrive, and the result
+
+| Test | Result |
+|---|---|
+| Plain HTML page | Renders |
+| Inline `<script>` and `<script type="module">` | Both run |
+| `fetch()` of a file in the same folder | Fails: "Failed to parse URL" |
+| `<img>` built in JavaScript, relative path | Does not load |
+| `<img>` built in JavaScript, full web address | Does not load |
+| `<img>` built in JavaScript, full address + `?download=1` | Does not load |
+| `<img>` with the picture inlined as a `data:` URI | **Loads** |
+| Playwright's own `index.html` (MC/ES/2026-11-23) | **Blank page, "a script didn't run correctly"** |
+
+**How the image results were proved:** the test image is 64x64. The inlined one reported 64x64. All three address-based ones reported 56x56 — the browser's broken-image icon, which is itself an image, so the `load` event fired and lied. Never trust `onload` here; check `naturalWidth`.
+
+**Playwright's report is not a missing-files problem.** The same `index.html`, copied alone to a Desktop with no `data/` or `trace/` folder, renders its full test list (52 tests, 48 passed, 4 failed, 2 skipped). OneDrive's sandbox blocks it. Uploading the other 200 MB would not help. Do not spend time trying to make Playwright's own report run there.
+
+**Conclusion:** OneDrive runs pages but hands them nothing. Anything the report needs must be inside the one file.
+
+### Scope of this first step
+
+Build the generator and prove it on **one spec, from an existing run**. No new regression run is needed.
+
+- Pilot input: `Test Reports/MC/ES/2026-11-23/run-15-00-13/test-results/results.json`
+- Pilot spec: `p1/login.spec.ts` (LW-01) — it failed on both ES and ES-mobile in that run, so it exercises the failure path, the screenshots and the video links.
+
+### Where the per-test evidence comes from
+
+Already solved — nothing needs matching up by hand.
+
+- `playwright.config.ts` line 204 already runs the JSON reporter: `['json', { outputFile: `${outputDir}/results.json` }]`.
+- That file lists every test with its status and the exact path to its own screenshot, video and trace, with the GEO kept separate (`ES` vs `ES-mobile`). Verified on the MC run: 58 test results, each with `screenshot -> ...test-finished-1.png`, `video -> ...video.webm`, `trace -> ...trace.zip`.
+- `excel-reporter.cjs` is already a custom reporter using `onTestEnd(test, result)`. `result.attachments` gives the same list live. Either source is fine; `results.json` is simpler for the pilot.
+
+### What to build
+
+A new script — proposed name `scripts/build-onedrive-report.cjs`, follow the house style of the existing `.cjs` tools.
+
+- Inputs: path to `results.json`, the spec file to include, and an output path.
+- Output: one `.html` file that stands alone.
+
+### Rules the generated HTML must follow
+
+These come from what OneDrive actually allows:
+
+- **No external files of any kind.** No `fetch`, no `import()`, no web workers, no service worker, no linked CSS, JS, fonts or images.
+- CSS inline in a `<style>` block.
+- JavaScript only for the filter chips, and the page must still be readable with scripts off.
+- Failure screenshots embedded as `data:image/png;base64,...`.
+
+### What the page shows
+
+Rebuild the look of Playwright's report, not its engine:
+
+- Header: brand, GEO, run date, total time, and counts for All / Passed / Failed / Flaky / Skipped.
+- Tests grouped by spec file, in run order.
+- Per test: title, GEO badge (`ES`, `ES-mobile`), status, duration.
+- For failures: the full error message and the screenshot, inlined.
+- For failures: a link to the video by filename, which sits beside the HTML in the same OneDrive folder. OneDrive plays `.webm` when clicked.
+
+### Size rules
+
+- Inline screenshots **for failed tests only**. Observed screenshots in these reports run 380 KB to 940 KB each; inlining all 52 tests would produce a 30 MB page.
+- Keep a finished report under about 5 MB.
+- Do not inline videos or traces at any point.
+
+### Where the output goes
+
+`QA Files - Shared / QA Automated Regression / Data / <BRAND> / <date> / <GEO> /`, for example `Data/MC/2026-11-23/ES/`. That path already exists from the pilot. Creating the date and GEO folders automatically is a later step, not this one.
+
+### How to test it
+
+Use the staging copy, never the live GUI: `npm run staging:setup` once, then `npm run gui:staging` (port 4949). It is a git worktree on its own branch and posts nothing to Slack, Netlify or Jira. See `docs/GUI-STAGING.md`.
+
+### Definition of done
+
+- [ ] The script produces one HTML file from the pilot `results.json`, for `p1/login.spec.ts` only.
+- [ ] Opened from the local disk, it shows both LW-01 results (ES and ES-mobile), their failure messages and their screenshots.
+- [ ] The same file, uploaded to `Data/MC/2026-11-23/ES/`, renders in OneDrive with the screenshots visible.
+- [ ] The file is under 5 MB.
+- [ ] Nothing in the existing run pipeline, Netlify upload or GUI behaviour changed.
+
+### Follow-ups, deliberately not in this step
+
+- Set `trace` and `video` to `retain-on-failure` in `playwright.config.ts` (currently both `on`, lines 224-225). Agreed with Reeve on 2026-12-01. One MC ES run folder is **4.5 GB**, and traces are the bulk of it. Screenshots stay `on`.
+- Extend the generator from one spec to a whole run.
+- Create the date and GEO folders and upload automatically after a run.
+- Point the dashboard's "Open report" links at OneDrive instead of Netlify.
+
+### Standards that apply
+
+From `AGENT-STANDARDS.md` and the Confluence page "RevWright Agent Standards" (last synced 2026-11-10): TypeScript strict with no `any`, no `console.log` or debug artifacts in committed code, reusable logic in `helpers/common.ts`, never push to `main`, branch as `feature/<short-name>` off `develop` where it exists, commit as `<type>: <short description>`, and add a `CHANGELOG.md` entry in plain non-technical language on every push.
+
+### Do not
+
+- Do not try to make Playwright's own HTML report work inside OneDrive. It is blocked, and this was measured.
+- Do not inline videos or traces.
+- Do not change the Netlify upload or switch it off.
+- Do not run a new regression for this — the pilot data is already on disk.
+
+---
+
+*Findings added by: Claude (Cowork) — 2026-12-01 (single-file OneDrive report, pilot)*
+
+---
+
+## OneDrive Upload + Dashboard Reads OneDrive — Claude (Cowork) — 2026-12-01 (second entry)
+
+**For Claude CLI:** this supersedes the "Proposed, not built (step 3a)" paragraph in the Results Hosting section above — the small per-run record is no longer needed. Everything below was measured on 2026-12-01 with real files, not assumed. The single-spec report generator already works; what follows is the upload step and how the dashboard gets its numbers.
+
+### What is now proven
+
+| Tested | Result |
+|---|---|
+| An artifact page calling the viewer's Microsoft 365 connector | Works (`mcp` capability, `claude.use("mcp")`) |
+| Reading a OneDrive file addressed by folder path | Works — a path survives re-uploads, unlike an item id |
+| Reading the real `dashboard/public/data.json` (127,494 characters) | Arrives whole and parses: 12 runs, 498 tests, 488 passed, 8 failed, 2 flaky, 17 days, 500 test records |
+| A generated single-file report opening from OneDrive | Works — `MC-ES-2026-11-23-report.html`, 8 MB |
+
+So the dashboard can read its numbers straight out of OneDrive. The manual "Publish" step on the Results data tab becomes a fallback, not the normal path.
+
+### The shape of it
+
+```
+regression run finishes
+  -> single-file report(s)  -> Data/<BRAND>/<date>/<GEO>/
+  -> the run's videos       -> Data/<BRAND>/<date>/<GEO>/
+  -> dashboard/public/data.json -> Data/data.json   (one fixed path, replaced each time)
+                                      |
+                        dashboard reads it on open, through the viewer's connector
+```
+
+### What CLI builds: the upload step
+
+After a run completes, upload three things, choosing the folder from the brand, date and GEO of the run that just finished:
+
+1. The single-file report(s) for that run into `Data/<BRAND>/<date>/<GEO>/`, creating the date and GEO folders if they are missing. The 12 brand folders already exist.
+2. That run's videos into the same folder.
+3. `dashboard/public/data.json` to `Data/data.json` — always the same path, replacing what is there. This is what the dashboard reads, so it must be the merged file, not a per-run file.
+
+**Recommended mechanism: the OneDrive sync client.** Add the shared folder with "Add shortcut to My files" in OneDrive on the web, then sync it on the machine. The upload is then an ordinary folder copy plus `mkdir`, it handles gigabytes, and no credentials go anywhere near the repo. Ask Reeve to set the shortcut up before building this.
+
+**Alternative, only if asked:** Microsoft Graph with an app registration. That needs DevOps and a stored secret — do not start down this road without asking first.
+
+**Keep the Netlify upload working** until the dashboard has switched over and the team has confirmed it. Two destinations for a while is fine.
+
+### Exact locations
+
+- Shared folder: `QA Files - Shared / QA Automated Regression / Data`, in Edward's OneDrive, shared with the QA team.
+- OneDrive drive id: `b!POME44oQ2UqrC93BBSdRkuxNz9V0HxtOjPMxC_Av-5tErflc42g6To2GLCB9OKhY`
+- Path used by the dashboard, relative to the drive root: `QA Files - Shared/QA Automated Regression/Data/data.json`
+- Brand folder codes already created: GC, I36, LMS, LP, MC, PC, PSC, PSL, SC, SG, SNG, ZI
+
+### The dashboard side — Claude's job, not CLI's
+
+Handled in the artifact, not the repo. Recorded here so the two halves stay in step:
+
+- The page declares the `mcp` capability for the `Microsoft 365` connector, tool `read_resource`.
+- It calls `read_resource` with `file:///<driveId>/<path>` and uses the parsed `data.json` exactly as it uses the published file today — same format, no change needed in `build-data.cjs` output.
+- Fallbacks, in order: OneDrive, then the last manually published results, then the snapshot built into the page. A viewer without the Microsoft 365 connector in claude.ai, or without access to the shared folder, sees the fallback rather than a blank page.
+- Report links: the page already sends a run to its OneDrive report where one exists, and to Netlify otherwise. That list is hardcoded for now. **Better: have `build-data.cjs` write each run's report location into `data.json`**, and the page will follow it with no list to maintain. Worth doing as part of this work.
+
+### Rules already established — do not rediscover these
+
+- OneDrive runs a page's scripts but hands it **no neighbouring file**, by any address form. Only what is inside the one file works. This is why reports are self-contained.
+- An image that fails to load there still fires `onload`; the browser's broken-image icon is itself an image. Check `naturalWidth`, never the event.
+- Playwright's own HTML report does not run in OneDrive at all — blank page, blocked script. Confirmed it is not a missing-files problem: the same file renders fully from a local disk with no `data/` or `trace/` folder beside it.
+
+### Definition of done
+
+- [ ] A finished run puts its report, its videos and the updated `data.json` into the right OneDrive folders without anyone dragging files.
+- [ ] `Data/data.json` matches `dashboard/public/data.json` after a run.
+- [ ] The date and GEO folders are created automatically when they do not exist.
+- [ ] The Netlify upload still works and is unchanged.
+- [ ] `CHANGELOG.md` updated in plain language.
+
+### Still open
+
+- `trace` and `video` to `retain-on-failure` in `playwright.config.ts` (both are `on` at lines 224-225; one MC ES run folder is 4.5 GB). Agreed with Reeve on 2026-12-01. Screenshots stay `on`.
+- Extend the report generator from one spec to a whole run, if the current one is still per-spec.
+- Confirm a teammate, not just Reeve, can open the dashboard and see OneDrive numbers. Until that is checked, the fallback matters.
+
+### Standards that apply
+
+`AGENT-STANDARDS.md` and the Confluence page "RevWright Agent Standards": TypeScript strict with no `any`, no `console.log` in committed code, reusable logic in `helpers/common.ts`, never push to `main`, branch `feature/<short-name>`, commit `<type>: <short description>`, CHANGELOG entry in plain non-technical language on every push.
+
+### Do not
+
+- Do not put OneDrive or Microsoft credentials in the repo. Use the synced folder.
+- Do not change the format `build-data.cjs` writes — the dashboard reads it as-is.
+- Do not switch off the Netlify upload yet.
+- Do not try to host Playwright's own report in OneDrive.
+
+---
+
+*Findings added by: Claude (Cowork) — 2026-12-01 (OneDrive upload and dashboard reads)*
+
+---
+
+## GUI "Upload" Goes to OneDrive Instead of Netlify — Claude (Cowork) — 2026-12-01 (third entry)
+
+**For Claude CLI:** OneDrive is now proven to replace Netlify (see the two sections above for the evidence). This section says what to change in the Upload path. The behaviour stays the same — only the destination and the file selection change. Read `AGENT-STANDARDS.md` first.
+
+### What the Upload button does today — keep all of this
+
+Read from the code on 2026-12-01, so it is not guesswork:
+
+- `gui/server.ts` route `POST /upload-to-netlify` (line 2263) is **pinned to the exact run that was reviewed**: it passes `PINNED_REPORT_FOLDERS` (the exact `report-<port>` folder per GEO) and `EXCEL_REPORT_FILE`, and refuses with a clear message when the page is out of date and carries no run token. A listed folder that no longer exists stops the deploy; it never silently falls back to a different run.
+- It then runs `deploy-dashboard.cjs` with `TEST_BRAND` and `TEST_DATE`.
+- `deploy-dashboard.cjs` stages that brand and date's per-GEO reports under `reports/<BRAND>/<DATE>/<GEO>/`, plus the merged report from `_blob-reports/<date>-merged-html-report`, writes a small index page listing them, points `data.json`'s `reportUrl` at them, and deploys `dashboard/public` on top of what is live.
+- It **already skips trace .zip attachments** (the same optimization `deploy-reports.cjs` uses, with `stripTraceButtons`). Keep that idea and go further — see below.
+- Afterwards the GUI surfaces a non-fatal note when the brand is not in `release-scope.json` yet.
+- `upload-todays-results.cjs` is the automatic version for the "Done Today's test" trigger: it detects which brands have a folder dated today, skips `TESTORDER`, rebuilds `data.json`, then uploads each brand.
+- **Staging never uploads** (`helpers/staging.cjs` blocks it in both scripts).
+
+Every one of those behaviours must survive the change: the pinning, the refusal on a stale page, the no-silent-fallback rule, the brand detection, the `TESTORDER` exclusion, the release-scope note, and the staging block.
+
+### What changes
+
+| Today | After |
+|---|---|
+| Destination is the Netlify site | Destination is the synced OneDrive folder |
+| Uploads a Playwright report folder per GEO | Uploads one self-contained report file per run |
+| Uploads every video | Uploads videos for failed and flaky tests only |
+| Traces stripped from the staged copy | Traces not uploaded at all |
+| `data.json` published with the site | `data.json` copied to one fixed path the dashboard reads |
+
+### Where the files go
+
+The shared folder is **synced to the machine**, so uploading is an ordinary `mkdir` plus file copy. No credentials, no Graph API, no app registration. Confirmed writable from this PC on 2026-12-01 at:
+
+`C:\Users\tnree\OneDrive - Prime Gaming\QA Files - Shared\QA Automated Regression\Data`
+
+That path differs per machine, so **read it from an env var** (for example `ONEDRIVE_QA_DIR`) in `.env`, which is gitignored, with a clear thrown error when it is missing or does not exist. Do not hardcode it.
+
+Layout, which already exists for all 12 brands:
+
+```
+Data/
+  data.json                         <- one fixed path, replaced every upload
+  <BRAND>/<date>/<GEO>/
+      <BRAND>-<GEO>-<date>-report.html
+      <GEO>-<TEST-ID>-<name>.webm   <- failures and flaky only
+```
+
+### What gets uploaded, and what does not
+
+Measured sizes from the MC ES run of 2026-11-23, so the targets are real:
+
+| Item | Today | Rule for OneDrive |
+|---|---|---|
+| Raw run folder | 4.5 GB | Never uploaded |
+| Playwright report folder | 160-200 MB, ~155 files | Replaced by one self-contained HTML |
+| Traces (`trace/`, `*.zip`) | Stripped for Netlify | Not uploaded at all. They do not work in OneDrive and are the bulk of the 4.5 GB |
+| Videos | All 52 uploaded, including one of 34 MB | Only for tests that failed or were flaky |
+| Screenshots | All kept | Failure screenshots inlined into the report; passing ones not uploaded |
+| Report file | n/a | 8 MB for the whole MC ES run; 2.75 MB for one spec |
+
+A finished run folder should be a few MB of report plus a handful of failure videos, instead of hundreds of MB.
+
+### Config change that belongs with this
+
+In `playwright.config.ts`, `screenshot: 'on'`, `video: {mode:'on'}` and `trace: 'on'` at lines 223-225 capture everything for every test, pass or fail. Set **video and trace to `retain-on-failure`** and leave screenshot `on`, since failure screenshots are what the report inlines. Agreed with Reeve on 2026-12-01. The comment at line 157 about evidence review still holds — evidence for anything that actually failed is kept in full.
+
+### Staging must never write to OneDrive
+
+The shared folder is team-facing, exactly like Netlify. Extend the existing `helpers/staging.cjs` block to the new destination, so a run from the staging copy can generate a report locally but cannot place anything in `Data/`. Easiest safe default: in staging, write to a local throwaway folder and print where it went.
+
+### Definition of done
+
+- [ ] The GUI Upload button places the run's report, its failure videos and the updated `data.json` into the OneDrive folder, keeping the pinning and the stale-page refusal.
+- [ ] "Done Today's test" does the same for every brand detected for that date, still skipping `TESTORDER`.
+- [ ] No traces, no passing-test videos and no raw run folders reach OneDrive.
+- [ ] `Data/data.json` matches `dashboard/public/data.json` after an upload.
+- [ ] Staging cannot write to the shared folder.
+- [ ] The OneDrive folder path comes from `.env`, with a clear error when unset.
+- [ ] The Netlify upload still works and is unchanged — it stays as a safety net for now.
+- [ ] `CHANGELOG.md` updated in plain language.
+
+### Do not
+
+- Do not remove or break the Netlify upload yet. Both run side by side until the team has used the OneDrive one for a few cycles.
+- Do not hardcode anyone's OneDrive path, and do not put credentials in the repo.
+- Do not upload traces, or videos for tests that passed.
+- Do not change the format `build-data.cjs` writes — the dashboard reads it as-is.
+- Do not try to migrate the old Netlify reports. History stays on Netlify until it stops mattering; only new runs go to OneDrive.
+
+---
+
+*Findings added by: Claude (Cowork) — 2026-12-01 (GUI upload switches to OneDrive)*
+
+---
+
+## The Artifact Shows the Report: report.json, Screenshots and GIF Recordings — Claude (Cowork) — 2026-12-04
+
+**For Claude CLI:** none of this happens automatically yet. On 2026-12-04 it was done **by hand** for one run (MC / ES / 2026-11-23) to prove it works end to end. Your job is to make the upload step produce these files after every run. Everything below was measured, not assumed.
+
+### Why the files have to change shape
+
+The QA Automated Regression page can read files out of the shared OneDrive folder through the viewer's own Microsoft 365 connection. It cannot do two things:
+
+1. **It cannot show a page from OneDrive in a frame.** The artifact platform allows only its own files. Any OneDrive address renders blank.
+2. **It cannot fetch the 8 MB single-file HTML report.** The connector pages long text: one call returned `lines 1-65 of a 8012987-byte file`, 4,657 characters in 3.3 s. The inlined screenshots sit on single lines too large to page at all.
+
+**What the connector will serve**, quoted from its own refusal message: PDF, Word, Excel, PowerPoint and OpenDocument files, `.eml` and `.msg`, **common image formats**, and **plain-text files such as `.txt`, `.csv` and `.json`**.
+
+**It refuses video by type, not by size** — a 203 KB `.webm` was refused with: *"This file's type (video/webm) can't be read through this connector."*
+
+So: results travel as JSON, screenshots as PNG, and recordings as **animated GIF**, which is an image format and therefore allowed. Verified working at 108 KB and at 1.9 MB.
+
+### What the upload must produce, per run
+
+Into `Data/<BRAND>/<date>/<GEO>/`, beside the files it already writes:
+
+1. **`report.json`** — one file, the whole run. 43 KB for 58 checks, which the page reads in a single call. Shape (exactly this, the page parses it):
+
+```json
+{ "brand":"MC", "geo":"ES", "date":"2026-11-23", "run":"run-15-00-13",
+  "generatedAt":"<stats.startTime>", "durationMs":2505894,
+  "specs":[ { "file":"p1/login.spec.ts",
+    "tests":[ { "id":"LW-01", "name":"Login flow - successful login",
+                "geo":"ES", "status":"failed", "ms":10778,
+                "steps":[["Log In button -> widget opens",2177]],
+                "error":"<first error message, ANSI codes stripped, capped at 1500 chars>",
+                "shot":"shot-ES-LW-01-12.png",
+                "video":"ES-LW-01-Login-flow-successful-login.webm",
+                "gif":"ES-LW-01-Login-flow-successful-login.gif" } ] } ] }
+```
+
+All of it comes straight out of the run's own `test-results/results.json`: `file`, the spec title (split on the first colon into `id` and `name`), `projectName` as `geo`, `status`, `duration`, `steps` (title + duration), the first entry of `errors`, and the attachment paths. Note the attachment paths are Windows-absolute, so resolve them relative to the `test-results` folder rather than trusting the drive letter.
+
+2. **Every screenshot**, as its own PNG — not only the failures. Observed 66 files, 40 MB for one run.
+
+3. **A GIF of every recording**, converted with ffmpeg (already installed on the QA machine):
+
+```
+ffmpeg -v error -y -i <video.webm> -vf "fps=3,scale=560:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=64[p];[b][p]paletteuse=dither=bayer:bayer_scale=3" <name>.gif
+```
+
+A 38-second recording lands at about 1.5 MB. **Re-encode anything over 3.5 MB** at `fps=2,scale=420,max_colors=32,dither=none`, which took a 13.1 MB outlier down to 4.4 MB. Observed totals for one run: 54 GIFs, 47 MB.
+
+4. **Keep the original `.webm`.** The page links to it for full quality; only the GIF is played inline.
+
+### Naming
+
+- Screenshots: `shot-<GEO>-<ID>-<row index>.png` — the index keeps retries apart.
+- Recordings: `<GEO>-<ID>-<slugified test name>.webm` and the same name with `.gif`.
+- **Watch for collisions.** In the pilot run, four rows were retries of the same test and produced the same GIF name, so 58 checks yielded only 54 GIFs. Add the retry index to the name so every row keeps its own recording.
+
+### Definition of done
+
+- [ ] After a run, `report.json`, every screenshot, every recording and its GIF are in `Data/<BRAND>/<date>/<GEO>/` with no manual step.
+- [ ] `report.json` parses and matches the shape above; the page needs no change to read it.
+- [ ] Every check in `report.json` has `shot`, `video` and `gif` where the run recorded them.
+- [ ] No GIF is over 3.5 MB.
+- [ ] Retries keep separate screenshot and recording files.
+- [ ] Traces are still not uploaded.
+- [ ] The Netlify upload still works, unchanged.
+- [ ] `CHANGELOG.md` updated in plain language.
+
+### Do not
+
+- Do not upload `.webm` and expect the page to play it. The connector refuses video by type; the GIF is what makes playback possible.
+- Do not inline screenshots into one big HTML and upload that instead. It cannot be fetched.
+- Do not drop the original videos; they are the full-quality evidence.
+- Do not upload traces.
+
+---
+
+*Findings added by: Claude (Cowork) — 2026-12-04 (report data, screenshots and GIF recordings)*
+
+---
+
+## Where the Page Gets Its Numbers: data.json from OneDrive — Claude (Cowork) — 2026-12-04 (second entry)
+
+**For Claude CLI:** the work in this section is split. The page-side reading is done in the artifact and **cannot be built from this repo** — only the person who publishes the artifact can change it. What this repo has to guarantee is that the file is there, in the right place, every time. That part is yours.
+
+### How the page will choose its numbers
+
+In order, first one that answers wins:
+
+1. **`Data/data.json` in the shared OneDrive folder**, read through the viewer's own Microsoft 365 connection. Proven on 2026-12-01: 127,494 characters arrive in one call and parse.
+2. **The results last published by hand** on the page's Results data tab.
+3. **The snapshot built into the page** when it was last republished.
+
+A viewer without the Microsoft 365 connection in claude.ai, or without access to the shared folder, quietly falls to 2, then 3, and the page says which one it is using. Nobody sees a blank page.
+
+### What this repo must guarantee
+
+- `dashboard/public/data.json` is copied to **`Data/data.json`** — one fixed path, replaced every upload, never a per-run filename. The page reads that path and only that path.
+- It is the **merged** file that `build-data.cjs` writes, not a single run's results.
+- The format does not change. The page parses what `build-data.cjs` already produces.
+- It is written on every upload, by both the GUI Upload button and "Done Today's test" — see the GUI upload section above.
+
+### What happens to the Results data tab
+
+It stays, but changes job. It stops being the way results get in and becomes:
+
+- a statement of **which of the three sources** is in use and when those numbers were generated, and
+- a **manual override**, for when the automatic route is unavailable to someone.
+
+Do not remove it. Without it, a viewer whose connector is missing has no numbers at all and no way for the team to fix it from their side.
+
+### Definition of done for this repo's half
+
+- [ ] Every upload leaves `Data/data.json` matching `dashboard/public/data.json`.
+- [ ] A run uploaded on one machine is visible to someone opening the page on another, with nobody pressing Publish.
+- [ ] The Netlify upload still works, unchanged.
+
+---
+
+*Findings added by: Claude (Cowork) — 2026-12-04 (page reads data.json from OneDrive)*
+
+---
+
+## The Agreed End-to-End Flow — Claude (Cowork) — 2026-12-04 (third entry)
+
+Reeve stated the shape on 2026-12-04. Everything in the sections above serves this; if a detail here and a detail above ever disagree, this is the intent.
+
+```
+Run the regression from the GUI
+  -> press Upload
+  -> results, screenshots, recordings and report data go to OneDrive
+  -> the QA Automated Regression page shows them, either on a Refresh button
+     or by fetching on its own
+```
+
+### Who builds which leg
+
+| Leg | Owner | State |
+|---|---|---|
+| Run from the GUI | exists | done |
+| Upload writes report.json, screenshots, GIFs and data.json to OneDrive | **Claude CLI, this repo** | to build |
+| The page reads data.json and report.json from OneDrive | the artifact, not this repo | page half |
+| Refresh button on the page | the artifact, not this repo | page half |
+
+### What the GUI's Upload must leave behind, in one place
+
+Into `Data/<BRAND>/<date>/<GEO>/`: `report.json`, every screenshot as PNG, every recording as `.webm` **and** as `.gif`.
+Into `Data/data.json`: the merged results file, same fixed path every time.
+
+That is the whole contract. The page needs nothing else, and no one has to paste anything.
+
+### The rule that makes it work
+
+The page can only read what the Microsoft 365 connector will serve: images, plain text and `.json`. It will not serve video, and it cannot fetch a large single-file HTML. So the upload's job is to leave **small readable files**, not one big one. The sections above give the exact shapes and the ffmpeg settings.
+
+---
+
+*Findings added by: Claude (Cowork) — 2026-12-04 (agreed end-to-end flow)*
+
+---
+
+## Upload Then Delete, and the Combined Report — Claude (Cowork) — 2026-12-04 (fourth entry)
+
+Two requirements Reeve added on 2026-12-04, after seeing the sizes.
+
+### 1. The local disk must not keep run folders
+
+Measured on one real run, `Test Reports/MC/ES/2026-11-23`:
+
+| | | |
+|---|---|---|
+| `.zip` (traces) | 3.96 GB | **88%** |
+| `.webm` (recordings) | 0.37 GB | 8% |
+| `.json` | 0.08 GB | 2% |
+| `.png` (screenshots) | 0.07 GB | 2% |
+| **total** | **4.48 GB** | |
+
+The same run, prepared for the artifact and uploaded, is **about 90-250 MB**: `report.json` (about 45 KB), one screenshot per check, one GIF per check, and the original `.webm` files if kept.
+
+**So the upload step must, after a successful upload, delete the local run folder** under `Test Reports/<BRAND>/<GEO>/<DATE>/`. Never leave it behind. Rules:
+
+- Delete only after every file for that run is confirmed written to the OneDrive folder. Never delete first.
+- Delete the whole run folder, traces included. Traces cannot be opened from OneDrive and are 88% of the weight.
+- `Test Reports/` is gitignored, so this touches nothing in version control.
+- Say in the console exactly what was removed and how much was freed.
+- Offer a `--keep-local` escape for anyone debugging a run, defaulting to off.
+
+Setting `trace: 'retain-on-failure'` (see the earlier section) is what stops the 88% being created in the first place. Both changes are needed: one stops the waste, the other clears what the run still produces.
+
+### 2. The combined (blob) report must survive the move
+
+A brand and date is run across several GEOs, and `deploy-dashboard.cjs` already stages a merged report from `_blob-reports/<date>-merged-html-report` that shows every GEO together. The team uses it. It must not be lost when Netlify goes.
+
+**Write a combined report file one level up**, at `Data/<BRAND>/<date>/report.json`, in the same shape as the per-GEO file, holding every check from every GEO of that date. Keep the per-GEO files as they are.
+
+- Same schema as the per-GEO `report.json`; each check already carries its own `geo`, so a merge needs no new fields.
+- The page reads the combined file in one call when someone asks for the whole day, instead of fetching each GEO separately.
+- Its `geo` at the top becomes `"all"`, and `run` can name the merged run.
+
+### Retention, agreed
+
+Age alone is the wrong rule. Release cadence, not the calendar, decides when old evidence is still needed. A brand that ships every 40 days would lose its only comparison point under a flat 30-day sweep; a brand that ships weekly would keep twelve runs of video for no reason.
+
+**The rule: keep the last 3 runs per brand and country, regardless of age. Delete media only when a run is both outside 90 days and not in the last 3 for its brand and country.**
+
+| What | Keep |
+|---|---|
+| `data.json` and every `report.json` | Indefinitely. About 45 KB a run; a year of them is under 2 MB. |
+| Screenshots, GIFs, recordings in OneDrive | Until the run is **both** older than 90 days **and** not one of the last 3 for that brand + country |
+| Any run marked as a pinned release baseline | Indefinitely, media included |
+| Local run folders under `Test Reports/` | Not at all, once uploaded |
+
+Rough cost of the last-3 rule: 12 brands x 3 countries x 3 runs x about 250 MB = roughly 27 GB. Under 3% of the 1 TB tenant.
+
+#### Why the report data is kept forever
+
+Most comparison questions are answered by `report.json` alone. "Was the feedback form working in GC 2.1?" needs a status, a step count and a duration, not a video. Keeping 45 KB a run forever means every past run stays answerable on the page long after its screenshots and recordings have been swept.
+
+#### Pinned release baselines
+
+A run can be marked so the sweep never touches it. Drop a file named `.keep` in the run folder:
+
+```
+Data/<BRAND>/<date>/<GEO>/.keep
+```
+
+Its contents are a one-line label, for example `GC 2.1 release baseline`. The cleanup job skips any run folder containing `.keep`, whatever its age. The page shows a small marker on pinned runs so it is obvious which ones are deliberate comparison points.
+
+#### What the cleanup job does
+
+1. List every run folder under `Data/`.
+2. Group by brand + country, sort by date descending.
+3. Mark the newest 3 in each group as protected.
+4. Mark anything within 90 days as protected.
+5. Mark anything containing `.keep` as protected.
+6. For every unprotected run: delete `*.png`, `*.gif`, `*.webm`. Never `report.json`.
+7. Log what was removed and how much was freed.
+
+The job is safe to run repeatedly and must never touch `report.json`, `data.json` or a `.keep` file.
+
+#### History strip on the page
+
+Because every `report.json` is kept, the page can show each check's result across past runs:
+
+> `FF-01 Feedback form` - 23 Nov passed - 2 Oct passed - 20 Aug failed
+
+`data.json` cannot serve this: it caps at 30 run-days and 500 test records. The per-run reports are what make the long view possible. The page builds the strip by reading the `report.json` files for that brand and country, newest first.
+
+### Definition of done
+
+- [ ] After a successful upload the local run folder is gone, and the console says what was freed.
+- [ ] Nothing is deleted when any part of the upload failed.
+- [ ] `--keep-local` exists and defaults to off.
+- [ ] `Data/<BRAND>/<date>/report.json` holds every GEO's checks for that date.
+- [ ] Per-GEO `report.json` files are unchanged.
+- [ ] The cleanup job keeps the last 3 runs per brand + country regardless of age.
+- [ ] The cleanup job keeps anything within 90 days.
+- [ ] The cleanup job skips any run folder containing `.keep`.
+- [ ] The cleanup job removes media only, never `report.json` or `data.json`.
+- [ ] The page shows a pinned marker on runs that carry `.keep`.
+- [ ] The page shows a history strip per check, built from past `report.json` files.
+
+---
+
+*Findings added by: Claude (Cowork) — 2026-12-04 (delete local after upload, combined report, retention)*
