@@ -23,7 +23,10 @@ tell Claude "Done Today's test," it:
    videos inside the page).
 4. Clears the bulky "trace" recordings of tests that passed or were skipped
    from this computer. Failed and flaky tests keep theirs.
-5. Tells you what got uploaded, where, and how much space was freed.
+5. Marks the uploaded files "online-only", so once OneDrive has sent them to
+   the cloud it removes the copy from this computer by itself (nothing piles
+   up on C:, no "Free up space" click needed).
+6. Tells you what got uploaded, where, and how much space was freed.
 
 If nothing was actually tested today (or the report hasn't finished writing
 yet), it tells you that instead of silently doing nothing. The GUI's

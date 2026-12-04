@@ -22,6 +22,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { spawnSync } = require('child_process');
 const { portForKey } = require('./report-port.cjs');
 const { isStaging, ROOT } = require('./staging.cjs');
 const { buildRun, combine } = require('../scripts/build-report-data.cjs');
@@ -158,13 +159,34 @@ function uploadToOneDrive({ brand, date, reportFolders = null, reportsRoot = pat
   }
 
   const destination = path.join(dataDir, brand, date);
+  if (!staging) log.push(markOnlineOnly([destination, path.join(dataDir, 'data.json')]));
   log.push(staging
     ? `STAGING: written to a throwaway folder, NOT the shared OneDrive folder: ${destination}`
-    : `Uploaded to OneDrive: ${destination}`);
+    : `Uploaded to OneDrive: ${destination} (OneDrive finishes sending it to the cloud in the background)`);
   return { log, destination, staging };
 }
 
-module.exports = { uploadToOneDrive, findRunFolder };
+// Marks what was just uploaded as "online-only" (Windows OneDrive Files
+// On-Demand: unpinned). The OneDrive app uploads the files, then removes the
+// copy from this computer by itself, so nobody has to click "Free up space".
+// Same as `attrib +U -P`. Never fails the upload: at worst the files stay on
+// this computer as well, which is how OneDrive normally behaves.
+function markOnlineOnly(targets) {
+  if (process.platform !== 'win32') return 'Files kept on this computer too (online-only is a Windows OneDrive setting).';
+  for (const target of targets) {
+    if (!fs.existsSync(target)) continue;
+    const isDir = fs.statSync(target).isDirectory();
+    const runs = [['+U', '-P', target]];
+    if (isDir) runs.push(['+U', '-P', path.join(target, '*'), '/S', '/D']);
+    for (const args of runs) {
+      const r = spawnSync('attrib', args, { stdio: 'ignore', windowsHide: true });
+      if (r.status !== 0) return 'Note: could not mark the upload as online-only, so a copy also stays on this computer.';
+    }
+  }
+  return 'Marked online-only: OneDrive removes the copy from this computer once it has finished uploading.';
+}
+
+module.exports = { uploadToOneDrive, findRunFolder, markOnlineOnly };
 
 // Command line, so the GUI can run it as a separate process (it takes minutes
 // per GEO and would otherwise freeze the GUI):
