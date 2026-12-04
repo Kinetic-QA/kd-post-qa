@@ -16,7 +16,7 @@ const statusDetailEl = document.getElementById('status-detail');
 const reportLinkEl = document.getElementById('report-link');
 const excelLinkEl = document.getElementById('excel-link');
 const reviewBtn = document.getElementById('review-btn');
-const uploadNetlifyBtn = document.getElementById('upload-netlify-btn');
+const uploadBtn = document.getElementById('upload-btn');
 const reviewCancelBtn = document.getElementById('review-cancel-btn');
 const reviewOutputEl = document.getElementById('review-output');
 const reviewSummaryEl = document.getElementById('review-summary');
@@ -33,7 +33,7 @@ const triageTableBodyEl = document.getElementById('triage-table-body');
 let geosByBrand = {};
 // Captured from the 'all-done' SSE event — the run session itself is
 // deleted server-side right after that event fires, so this is the only
-// place Review/Upload-to-Netlify can still get brand/date from afterward.
+// place Review/Upload can still get brand/date from afterward.
 let lastRunBrand = null;
 let lastRunDateStr = null;
 // Which exact run finished (its combined workbook name + each GEO's report folder) — sent with the
@@ -178,14 +178,14 @@ fetch('/meta')
     geosByBrand = meta.geosByBrand;
 
     // STAGING copy: an unmistakable banner + tab title, so it is never confused
-    // with the live GUI. Staging posts nothing to Slack, Netlify or Jira.
+    // with the live GUI. Staging posts nothing to Slack, the shared OneDrive folder or Jira.
     if (meta.staging) {
       const banner = document.getElementById('staging-banner');
       banner.hidden = false;
       banner.classList.toggle('staging-banner-jira', Boolean(meta.staging.jiraWrites));
       banner.textContent = meta.staging.jiraWrites
-        ? `STAGING — branch ${meta.staging.branch} — JIRA WRITES ARE ON. Slack and Netlify are off.`
-        : `STAGING — branch ${meta.staging.branch} — nothing here posts to Slack, Netlify or Jira.`;
+        ? `STAGING — branch ${meta.staging.branch} — JIRA WRITES ARE ON. Slack and the shared OneDrive folder are off.`
+        : `STAGING — branch ${meta.staging.branch} — nothing here posts to Slack, the shared OneDrive folder or Jira.`;
       if (meta.staging.simulate) banner.textContent += ` SIMULATING raw key "${meta.staging.simulate}" on AB registration runs.`;
       document.title = `STAGING · ${document.title}`;
     }
@@ -1064,7 +1064,7 @@ stopBtn.addEventListener('click', () => {
   fetch(`/run/${runSessionId}/stop`, { method: 'POST' }).catch(() => {});
 });
 
-// Upload to Netlify and Cancel only ever exist inside the Review output —
+// Upload and Cancel only ever exist inside the Review output —
 // there's nothing to upload until Review has actually run, and Cancel backs
 // all the way out of that decision, not just this one panel.
 function resetReviewPanel() {
@@ -2014,50 +2014,44 @@ reviewBtn.addEventListener('click', async () => {
   }
 });
 
-uploadNetlifyBtn.addEventListener('click', async () => {
+uploadBtn.addEventListener('click', async () => {
   if (!lastRunBrand || !lastRunDateStr) return;
-  uploadNetlifyBtn.disabled = true;
-  uploadNetlifyBtn.textContent = 'Uploading…';
+  uploadBtn.disabled = true;
+  uploadBtn.textContent = 'Uploading… (a few minutes per country)';
   uploadOutputEl.hidden = true;
   uploadOutputEl.classList.remove('error');
+  // One line per step (OneDrive folder written, traces cleared…).
+  const appendNotes = notes => {
+    if (!Array.isArray(notes) || notes.length === 0) return;
+    const list = document.createElement('ul');
+    list.className = 'upload-notes';
+    for (const line of notes) {
+      const item = document.createElement('li');
+      item.textContent = line;
+      if (/did not finish|WARNING|could not/i.test(line)) item.classList.add('review-attention-note');
+      list.appendChild(item);
+    }
+    uploadOutputEl.appendChild(list);
+  };
   try {
-    const res = await fetch('/upload-to-netlify', {
+    const res = await fetch('/upload', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ brand: lastRunBrand, dateStr: lastRunDateStr, ...(lastRunRef ?? {}) }),
     });
     const data = await res.json();
+    uploadOutputEl.innerHTML = '';
     if (!res.ok) {
-      uploadOutputEl.textContent = data.error ?? 'Upload failed.';
+      const label = document.createElement('p');
+      label.textContent = data.error ?? 'Upload failed.';
+      uploadOutputEl.appendChild(label);
+      appendNotes(data.notes);
       uploadOutputEl.classList.add('error');
     } else {
-      uploadOutputEl.innerHTML = '';
       const label = document.createElement('p');
-      label.textContent = data.oneDriveOk === false
-        ? 'Uploaded to Netlify, but the OneDrive upload did not finish — see below.'
-        : 'Uploaded successfully.';
+      label.textContent = 'Uploaded to OneDrive. The QA Automated Regression page shows it on its next refresh.';
       uploadOutputEl.appendChild(label);
-      if (data.url) {
-        const link = document.createElement('a');
-        link.href = data.url;
-        link.target = '_blank';
-        link.rel = 'noopener';
-        link.className = 'action-btn action-btn-primary';
-        link.textContent = 'Open on Netlify';
-        uploadOutputEl.appendChild(link);
-      }
-      // What happened at each destination (OneDrive folder, traces cleared…).
-      if (Array.isArray(data.notes) && data.notes.length > 0) {
-        const list = document.createElement('ul');
-        list.className = 'upload-notes';
-        for (const line of data.notes) {
-          const item = document.createElement('li');
-          item.textContent = line;
-          if (/did not finish|WARNING|could not/i.test(line)) item.classList.add('review-attention-note');
-          list.appendChild(item);
-        }
-        uploadOutputEl.appendChild(list);
-      }
+      appendNotes(data.notes);
       if (data.scopeNote) {
         const note = document.createElement('p');
         note.className = 'review-attention-note';
@@ -2071,8 +2065,8 @@ uploadNetlifyBtn.addEventListener('click', async () => {
     uploadOutputEl.classList.add('error');
     uploadOutputEl.hidden = false;
   } finally {
-    uploadNetlifyBtn.disabled = false;
-    uploadNetlifyBtn.textContent = 'Upload (Netlify + OneDrive)';
+    uploadBtn.disabled = false;
+    uploadBtn.textContent = 'Upload to OneDrive';
   }
 });
 

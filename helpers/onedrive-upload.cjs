@@ -72,13 +72,17 @@ function findRunFolder(reportsRoot, brand, geo, date, pinnedReportFolder) {
   return path.join(dayDir, newest);
 }
 
+// GEOs with a folder for this date, split into those with a finished run
+// (results.json) and those without (e.g. a run stopped at the site check).
 function geosForDate(reportsRoot, brand, date) {
   const brandDir = path.join(reportsRoot, brand);
-  if (!fs.existsSync(brandDir)) return [];
-  return fs.readdirSync(brandDir, { withFileTypes: true })
+  if (!fs.existsSync(brandDir)) return { ready: [], notReady: [] };
+  const withDate = fs.readdirSync(brandDir, { withFileTypes: true })
     .filter(e => e.isDirectory() && !e.name.startsWith('_') && fs.existsSync(path.join(brandDir, e.name, date)))
-    .map(e => e.name)
-    .filter(geo => fs.readdirSync(path.join(brandDir, geo, date)).some(n => /^run-/.test(n)));
+    .map(e => e.name);
+  const hasResults = geo => fs.readdirSync(path.join(brandDir, geo, date), { withFileTypes: true })
+    .some(e => e.isDirectory() && /^run-/.test(e.name) && fs.existsSync(path.join(brandDir, geo, date, e.name, 'test-results', 'results.json')));
+  return { ready: withDate.filter(hasResults), notReady: withDate.filter(g => !hasResults(g)) };
 }
 
 // Empties a GEO folder but keeps its ".keep" pin (a pinned release baseline).
@@ -100,10 +104,19 @@ function clearKeepingPin(dir) {
  */
 function uploadToOneDrive({ brand, date, reportFolders = null, reportsRoot = path.join(ROOT, 'Test Reports') }) {
   const { dir: dataDir, staging } = oneDriveDataDir();
-  const geos = reportFolders ? Object.keys(reportFolders) : geosForDate(reportsRoot, brand, date);
-  if (geos.length === 0) throw new Error(`No ${brand} runs found for ${date}. Nothing was uploaded to OneDrive.`);
-
   const log = [];
+  let geos;
+  if (reportFolders) {
+    // Pinned (GUI): exactly the GEOs of the reviewed run; a missing one is an error.
+    geos = Object.keys(reportFolders);
+  } else {
+    // Unpinned ("Done Today's test"): upload what finished, say what didn't.
+    const { ready, notReady } = geosForDate(reportsRoot, brand, date);
+    geos = ready;
+    if (notReady.length) log.push(`Skipped ${notReady.join(', ')}: no finished run with results for ${date}.`);
+  }
+  if (geos.length === 0) throw new Error(`No finished ${brand} runs found for ${date}. Nothing was uploaded to OneDrive.`);
+
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-onedrive-build-'));
   try {
     // 1. Build every GEO locally first.
