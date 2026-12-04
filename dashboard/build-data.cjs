@@ -7,9 +7,12 @@
 //
 // Usage: node dashboard/build-data.cjs
 //   PINNED_RUN_FILE=SC-2026-09-29-14-53-00 node dashboard/build-data.cjs
-// PINNED_RUN_FILE (set by the GUI's "Upload to Netlify") makes that one combined
-// workbook the ONLY source for its brand+date, so a later, different run of the
-// same day on disk can't replace the run that was just reviewed.
+// PINNED_RUN_FILE (set by the GUI's Upload button) makes that one combined
+// workbook the source for the countries it contains on its brand+date, so a
+// later, different run of the same country that day can't replace the run that
+// was just reviewed. Countries the pinned workbook doesn't contain still come
+// from their own runs (one result per brand + date + country, 2026-12-04 fix:
+// uploading SC ES+IE at 18:42 used to drop SC UK run at 18:04).
 // Re-run before every deploy-dashboard.cjs to refresh the snapshot.
 
 const fs = require('fs');
@@ -85,9 +88,30 @@ if (PINNED_RUN_FILE && !PINNED_MATCH) {
   console.error(`PINNED_RUN_FILE "${PINNED_RUN_FILE}" is not a <BRAND>-<date>-<HH-MM-SS> workbook name.`);
   process.exit(1);
 }
-// True for any run of the pinned brand+date other than the pinned workbook itself.
-const isOtherRunOfPinnedDay = (brand, date, file) =>
-  Boolean(PINNED_MATCH) && brand === PINNED_MATCH[1] && date === PINNED_MATCH[2] && file !== `${PINNED_RUN_FILE}.xlsx`;
+// The countries in the pinned workbook (sheet names, minus Summary and any
+// -mobile suffix). Filled once by loadPinnedGeos() before scanning.
+let PINNED_GEOS = new Set();
+
+async function loadPinnedGeos() {
+  if (!PINNED_MATCH) return;
+  const file = path.join(ROOT, 'combined-reports', `${PINNED_RUN_FILE}.xlsx`);
+  const wb = new ExcelJS.Workbook();
+  try {
+    await wb.xlsx.readFile(file);
+  } catch (err) {
+    console.error(`PINNED_RUN_FILE "${PINNED_RUN_FILE}": could not read ${file} (${err.message}).`);
+    process.exit(1);
+  }
+  const geos = new Set();
+  wb.eachSheet(sheet => { if (sheet.name !== 'Summary') geos.add(sheet.name.replace(/-mobile$/, '')); });
+  PINNED_GEOS = geos;
+}
+
+const isPinnedDay = (brand, date) => Boolean(PINNED_MATCH) && brand === PINNED_MATCH[1] && date === PINNED_MATCH[2];
+// A country the pinned run covers, read from anything other than the pinned
+// workbook: skip it, the pinned run is the one that counts for it.
+const isSupersededByPin = (brand, date, geo, file) =>
+  isPinnedDay(brand, date) && PINNED_GEOS.has(geo) && file !== `${PINNED_RUN_FILE}.xlsx`;
 
 async function scanRunReports() {
   const rootDir = path.join(ROOT, 'Test Reports');
@@ -122,8 +146,9 @@ async function scanRunReports() {
         if (!dateEntry.isDirectory() || !/^\d{4}-\d{2}-\d{2}$/.test(dateEntry.name)) continue;
         if (combinedKeys.has(`${brand.name}|${geo.name}|${dateEntry.name}`)) continue;
         // Loose per-GEO workbooks have no run token to match against the pin, so
-        // for the pinned brand+date only the pinned combined workbook counts.
-        if (PINNED_MATCH && brand.name === PINNED_MATCH[1] && dateEntry.name === PINNED_MATCH[2]) continue;
+        // for a country the pinned run covers, only the pinned workbook counts.
+        // Other countries of that day are still read.
+        if (isPinnedDay(brand.name, dateEntry.name) && PINNED_GEOS.has(geo.name)) continue;
         const dateDir = path.join(geoDir, dateEntry.name);
 
         const xlsxFiles = fs.readdirSync(dateDir).filter(f => f.endsWith('.xlsx'));
@@ -223,7 +248,6 @@ async function scanCombinedReports() {
     const match = file.match(/^([A-Za-z0-9]+)-(\d{4}-\d{2}-\d{2})(?:-(\d{2}-\d{2}-\d{2}))?\.xlsx$/);
     if (!match) continue;
     const [, brand, date, token] = match;
-    if (isOtherRunOfPinnedDay(brand, date, file)) continue;
     const runTime = token
       ? `${date}T${token.replace(/-/g, ':')}.000`
       : fs.statSync(path.join(combinedDir, file)).mtime.toISOString();
@@ -237,6 +261,7 @@ async function scanCombinedReports() {
       wb.eachSheet(sheet => {
         if (sheet.name === 'Summary') return;
         const geo = sheet.name.replace(/-mobile$/, '');
+        if (isSupersededByPin(brand, date, geo, file)) return;
         if (!byGeo.has(geo)) {
           byGeo.set(geo, { total: 0, passed: 0, failed: 0, skipped: 0, flaky: 0, specs: new Set() });
         }
@@ -429,6 +454,8 @@ const SINCE_DATE = RELEASE_SCOPE.sinceDate || '0000-00-00';
 const inScope = r => SCOPED_BRANDS.has(r.brand) && r.date >= SINCE_DATE;
 
 async function main() {
+  await loadPinnedGeos();
+  if (PINNED_MATCH) console.log(`Pinned run ${PINNED_RUN_FILE}: countries ${[...PINNED_GEOS].join(', ') || '(none)'}.`);
   const { reports: scannedRuns, tests: scannedTests } = await scanRunReports();
 
   // Build on top of what the public site already shows instead of only this
@@ -437,7 +464,7 @@ async function main() {
   let merged = { runs: scannedRuns, tests: scannedTests };
   if (process.env.MERGE_WITH_LIVE !== '0') {
     const base = await loadLiveBase();
-    const isPinned = r => Boolean(PINNED_MATCH) && r.brand === PINNED_MATCH[1] && r.date === PINNED_MATCH[2];
+    const isPinned = r => isPinnedDay(r.brand, r.date) && PINNED_GEOS.has(r.geo);
     merged = mergeWithLive(base, { runs: scannedRuns, tests: scannedTests }, isPinned);
     console.log(`Merged with the live site (${base.source}): ${base.runs.length} run(s) live + ${scannedRuns.length} on this machine -> ${merged.runs.length}.`);
   }
