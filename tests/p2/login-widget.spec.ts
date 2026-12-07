@@ -1,5 +1,5 @@
 import { test, expect } from '../../helpers/stealth-fixtures';
-import { dismissCookieConsent, dismissCampaignPopup, setupCampaignPopupWatcher, assertNoSiteError, resolveMobileAccountButton } from '../../helpers/common';
+import { dismissCookieConsent, dismissCampaignPopup, setupCampaignPopupWatcher, assertNoSiteError, resolveMobileAccountButton, dismissSpainRgNotice } from '../../helpers/common';
 import { currentLocaleStrings } from '../../helpers/locale-strings';
 import { currentGeoFeatures } from '../../helpers/geo-features';
 
@@ -78,6 +78,9 @@ test.describe('P2 - Login Widget', () => {
       // slower than 14s to mount under real-world connection conditions.
       await expect(page).toHaveURL(/#account/, { timeout: 30_000 });
       await page.waitForTimeout(1_500);
+      // Spain shows a responsible-gambling notice on top of this window that
+      // swallows clicks until it closes (see dismissSpainRgNotice).
+      await dismissSpainRgNotice(page);
     }
 
     try {

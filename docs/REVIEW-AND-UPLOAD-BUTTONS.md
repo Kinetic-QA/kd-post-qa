@@ -1,7 +1,7 @@
-# "Review" and "Upload to Netlify" buttons (Results panel)
+# "Review" and "Upload to OneDrive" buttons (Results panel)
 
 This explains how the Results panel's **Review** flow works — the only
-button visible right after a run is "Review"; **Upload to Netlify** and
+button visible right after a run is "Review"; **Upload to OneDrive** and
 **Cancel** only appear once Review has actually run, sitting right below its
 output, between "View report" and "Download Excel report."
 
@@ -22,8 +22,9 @@ trusting it as-is for anything going into a tracker or Status field.
 
 Once that's on screen, you get two choices:
 
-- **Upload to Netlify** — publishes this run to the shared
-  `qa-automated-regression-results.netlify.app` site, the same steps the
+- **Upload to OneDrive** — puts this run into the shared OneDrive folder the
+  QA Automated Regression page reads (Netlify is no longer used since
+  2026-12-04), the same steps the
   **"Done Today's test"** chat trigger runs (see `docs/AUTO-UPLOAD-SYSTEM.md`),
   just scoped to the one brand/date that just finished instead of scanning
   for everything tested today.
@@ -46,17 +47,17 @@ flowchart TD
     C1 --> C2["Extract every spec's\n{geo, title, status, error message,\nerror source location}"]
     C2 --> C3["Tally counts per GEO;\nsplit into failing / flaky / skipped"]
     C3 --> C4["Send counts + full error detail\nfor each failing/flaky check to Claude\n(same model Visual Check uses)"]
-    C4 --> C5["Headline + per-GEO table +\n'Needs attention' list, each entry\ntagged site-issue / script-issue /\nunclear with a one-line reason.\n'Upload to Netlify' and 'Cancel'\nnow appear below it"]
+    C4 --> C5["Headline + per-GEO table +\n'Needs attention' list, each entry\ntagged site-issue / script-issue /\nunclear with a one-line reason.\n'Upload to OneDrive' and 'Cancel'\nnow appear below it"]
 
-    C5 -->|"Upload to Netlify clicked"| D["POST /upload-to-netlify\n{brand, dateStr}"]
+    C5 -->|"Upload to OneDrive clicked"| D["POST /upload\n{brand, dateStr, pinned run}"]
     C5 -->|"Cancel clicked"| E["location.reload() —\nwhole page resets"]
 
     D --> D1["node dashboard/build-data.cjs\n(rebuild data.json snapshot)"]
-    D1 --> D2["TEST_BRAND=&lt;brand&gt; TEST_DATE=&lt;dateStr&gt;\nnode deploy-dashboard.cjs"]
-    D2 --> D3["Stage + deploy to Netlify"]
+    D1 --> D2["node helpers/onedrive-upload.cjs\n(the exact run reviewed)"]
+    D2 --> D3["report.json, screenshots, recordings, GIFs\n+ day report + data.json into OneDrive;\nthen passed/skipped traces cleared"]
     D3 --> D4{"Is brand in\ndashboard/release-scope.json?"}
     D4 -->|"No"| D5["Report success +\na note that it won't show\non the public Brands table yet"]
-    D4 -->|"Yes"| D6["Report success + live URL"]
+    D4 -->|"Yes"| D6["Report success + what was written"]
 ```
 
 ### The pieces involved
@@ -64,9 +65,9 @@ flowchart TD
 | Piece | What it's for |
 |---|---|
 | `gui/server.ts` → `POST /review-run` | Reads real result data (including each failure's actual error message + source location), builds the per-GEO table, and calls Claude for the headline + a site-issue/script-issue verdict per failing/flaky check. Does no test-running itself. Returns `{summary, counts, geoBreakdown, failing, flaky}`, where each `failing`/`flaky` entry carries `{geo, title, errorMessage, classification, reasoning}`. |
-| `gui/server.ts` → `POST /upload-to-netlify` | Runs the same two commands `upload-todays-results.cjs` runs by hand, for one brand/date. Only reachable once Review's output is on screen. |
-| `Test Reports/<brand>/<geo>/<date>/run-<HH-MM-SS>/test-results/results.json` | Playwright's own raw per-run result file — Review reads this directly, one per GEO, always the most recently modified `run-*` folder for that date. |
-| `dashboard/release-scope.json` | The human-curated allowlist of brands shown on the public Netlify overview. Upload does **not** edit this automatically (see below). |
+| `gui/server.ts` → `POST /upload` | Rebuilds `data.json`, runs `helpers/onedrive-upload.cjs` pinned to the exact run reviewed, then `scripts/prune-passed-traces.cjs`. Only reachable once Review's output is on screen. |
+| `Test Reports/<brand>/<geo>/<date>/run-<HH-MM-SS>/test-results/results.json` | Playwright's own raw per-run result file — Review reads this directly, one per GEO of **the run on screen** (the same run the Upload button uses, matched from its report folder via `helpers/run-folders.cjs`), so a partial re-run is reviewed as itself and other runs that day are not mixed in. Triage, the evidence pictures and the Jira draft follow the same run. Only a page with no run attached falls back to the fullest run of the day. |
+| `dashboard/release-scope.json` | The human-curated allowlist of brands shown on the QA Automated Regression page's Brands overview. Upload does **not** edit this automatically (see below). |
 | `gui/public/app.js` | Captures `brand`/`dateStr` from the `all-done` SSE event, renders the table/list from Review's response, and reveals Upload/Cancel only after that response comes back. |
 
 ### Why brand/date get captured from the `all-done` event
@@ -142,13 +143,14 @@ re-checking it themselves.
 - It does **not** add the brand to `dashboard/release-scope.json` on its
   own. That file is a deliberate, human-curated "this brand's current
   release cycle is real and should be public" decision (see its own header
-  comment) — Upload stages and deploys the report files regardless, but if
+  comment) — Upload places the report files regardless, but if
   the brand isn't in that list yet, it tells you so instead of silently
   adding it.
 - It does not touch git, GitHub, or `CHANGELOG.md` — same separation as the
   chat-based "Done Today's test" trigger.
-- It does not require picking a GEO — it uploads every GEO that brand has a
-  report for on that date, same as `deploy-dashboard.cjs` always has.
+- It does not require picking a GEO — it uploads every GEO of the run you
+  reviewed.
+- It does not upload to Netlify any more, and it never uploads traces.
 
 ## If Review says "No test result data found"
 
@@ -158,7 +160,7 @@ date — usually because the run's report hasn't finished writing yet, or the
 date genuinely doesn't have a run. It won't guess or fabricate a summary in
 that case.
 
-## If Upload succeeds but you don't see the brand on the live site
+## If Upload succeeds but you don't see the brand on the results page
 
 Check `dashboard/release-scope.json` — the note the button returns tells you
 this directly, but the fix is manual on purpose: add the brand's code to the

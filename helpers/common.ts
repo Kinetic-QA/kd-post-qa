@@ -343,6 +343,33 @@ export async function dismissCampaignPopup(page: Page): Promise<void> {
   await waitForExtraPageSettle(page);
 }
 
+// Spain's responsible-gambling notice ("La ludopatía es un riesgo del juego",
+// "Las pérdidas del total de jugadores superan en 4 veces sus ganancias").
+// Confirmed live on slingocasino.es 2026-12-04: a <son-interstitial
+// interstitial="spainrgnotice"> web component with an OPEN shadow root. It
+// appears ~4s after a page loads and again when the login/registration window
+// opens, sits on top of that window, swallows clicks for ~6s, then closes on
+// its own; its close control is button.rg-close (aria-label "Cerrar"). It
+// broke LW-02 (the wrong-login submit never landed, so no "Reportar un
+// problema") and RW-01 (the corner "close" click hit this notice instead of
+// the registration window). Playwright CSS pierces open shadow roots.
+const SPAIN_RG_NOTICE_CLOSE = 'son-interstitial[interstitial="spainrgnotice"] button.rg-close';
+
+/**
+ * Closes Spain's responsible-gambling notice if it is showing or about to
+ * show, using its own "Cerrar" button. Returns immediately on any site that
+ * doesn't have the notice, so it is safe to call for every brand/GEO.
+ */
+export async function dismissSpainRgNotice(page: Page, waitMs = 3_000): Promise<void> {
+  const host = page.locator('son-interstitial[interstitial="spainrgnotice"]');
+  if ((await host.count().catch(() => 0)) === 0) return;
+  const close = page.locator(SPAIN_RG_NOTICE_CLOSE).first();
+  const shown = await close.waitFor({ state: 'visible', timeout: waitMs }).then(() => true).catch(() => false);
+  if (!shown) return;
+  await close.click().catch(() => {});
+  await close.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {});
+}
+
 export async function setupCampaignPopupWatcher(page: Page): Promise<void> {
   await page.exposeFunction('__pw_dismissCampaignPopup__', async () => {
     await page.keyboard.press('Escape').catch(() => {});
@@ -371,6 +398,19 @@ export async function setupCampaignPopupWatcher(page: Page): Promise<void> {
         cooldown = true;
         offerClose.click();
         setTimeout(() => { cooldown = false; }, 2000);
+        return;
+      }
+
+      // Spain's responsible-gambling notice (see SPAIN_RG_NOTICE_CLOSE):
+      // lives in an open shadow root, so the MutationObserver never sees it —
+      // the 500ms interval below is what catches it.
+      const rgClose = document
+        .querySelector('son-interstitial[interstitial="spainrgnotice"]')
+        ?.shadowRoot?.querySelector('button.rg-close') as HTMLElement | null | undefined;
+      if (rgClose && isReallyVisible(rgClose)) {
+        cooldown = true;
+        rgClose.click();
+        setTimeout(() => { cooldown = false; }, 1000);
         return;
       }
 

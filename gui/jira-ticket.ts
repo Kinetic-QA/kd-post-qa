@@ -93,7 +93,9 @@ export type Finding = {
 type Deps = {
   isValidBrand: (brand: string) => boolean;
   isValidDateStr: (dateStr: string) => boolean;
-  findFinding: (brand: string, dateStr: string, geo: string, title: string) => Promise<Finding | null>;
+  // pinSource: the request body/query, which carries the run on screen
+  // (excelReportFile + reportFolders) so the finding comes from that run.
+  findFinding: (brand: string, dateStr: string, geo: string, title: string, pinSource?: unknown) => Promise<Finding | null>;
   // Plain-sentence facts about a failing check (network errors, earlier results,
   // a live re-check). Optional: the draft still works without them.
   gatherFacts?: (brand: string, dateStr: string, finding: Finding) => Promise<string[]>;
@@ -335,7 +337,7 @@ export function registerJiraTicketRoutes(app: Express, deps: Deps): void {
     const dateStr = String(req.query.dateStr ?? '');
     const platform = String(req.query.platform ?? '');
     if (!deps.isValidBrand(brand) || !deps.isValidDateStr(dateStr)) { res.status(400).end(); return; }
-    const finding = await deps.findFinding(brand, dateStr, String(req.query.geo ?? ''), String(req.query.title ?? ''));
+    const finding = await deps.findFinding(brand, dateStr, String(req.query.geo ?? ''), String(req.query.title ?? ''), req.query);
     const shot = finding?.evidence.find(e => e.platform === platform)?.screenshot;
     if (!shot) { res.status(404).end(); return; }
     const resolved = path.resolve(shot);
@@ -362,7 +364,7 @@ export function registerJiraTicketRoutes(app: Express, deps: Deps): void {
       res.status(500).json({ error: 'ANTHROPIC_API_KEY is not set — add it to .env to draft tickets.' });
       return;
     }
-    const finding = await deps.findFinding(brand, dateStr, geo, title);
+    const finding = await deps.findFinding(brand, dateStr, geo, title, req.body);
     if (!finding) {
       res.status(404).json({ error: 'That finding is not part of this run.' });
       return;
@@ -697,7 +699,7 @@ Rules:
     if (!deps.isValidDateStr(dateStr)) { res.status(400).json({ error: 'Invalid date.' }); return; }
     // The finding (and its screenshots) is re-derived from the run itself —
     // the client never supplies a file path or decides what already has a ticket.
-    const finding = await deps.findFinding(brand, dateStr, String(req.body?.geo ?? ''), String(req.body?.title ?? ''));
+    const finding = await deps.findFinding(brand, dateStr, String(req.body?.geo ?? ''), String(req.body?.title ?? ''), req.body);
     if (!finding) { res.status(404).json({ error: 'That finding is not part of this run. Nothing was sent to Jira.' }); return; }
     const existing = deps.getSavedTicket(brand, dateStr, finding);
     if (existing) { res.status(409).json({ error: `This finding already has a Jira ticket (${existing.key}). Nothing was sent to Jira.`, ticket: existing }); return; }

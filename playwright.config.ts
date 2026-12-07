@@ -221,8 +221,13 @@ export default defineConfig({
       args: ['--window-position=2020,111'],
     },
     screenshot: 'on',
+    // Video stays on for EVERY test: the results page shows evidence for
+    // passes too (company requirement, reconfirmed 2026-12-04).
     video: { mode: 'on', size: { width: 1280, height: 720 } },
-    trace: 'on',
+    // Traces are ~88% of a run's size and are only opened when a test fails,
+    // so they are kept for failures only (agreed 2026-12-04). A flaky test
+    // keeps the trace of the attempt that failed.
+    trace: 'retain-on-failure',
     actionTimeout: 10_000,
     navigationTimeout: 30_000,
   },

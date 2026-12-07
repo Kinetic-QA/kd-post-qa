@@ -9,7 +9,7 @@ The QA Test Center now has two copies, like a QA site and a live site:
 | GUI address | http://localhost:4848 | http://localhost:4949 (purple STAGING banner) |
 | Start with | `npm run gui` | `npm run gui:staging` |
 | Slack alerts | yes | **never** |
-| Netlify uploads | yes | **never** |
+| Uploads to the shared OneDrive results folder | yes | **never** (writes to a throwaway temp folder instead, and says where) |
 | Jira writes (create, comment, move, assign, attach) | yes, after approval | **never** (reading is fine) |
 | Test Reports / dashboard | its own | its own, separate |
 
@@ -39,12 +39,12 @@ The live GUI is never edited, never switched to a feature branch and never holds
 
 `npm run gui:staging -- --demo` also enables the local demo tests (`tests/p3/demo-*.spec.ts`). They fake a page, are kept out of git, and are skipped without this flag. Currently there is "Demo Raw Key Check", which shows the "Also noticed" block in Review.
 
-`npm run gui:staging -- --allow-jira-writes` turns Jira writes **on** for that session (red banner). Only use it against a throwaway ticket, to test a feature that itself writes to Jira. Slack and Netlify stay off either way.
+`npm run gui:staging -- --allow-jira-writes` turns Jira writes **on** for that session (red banner). Only use it against a throwaway ticket, to test a feature that itself writes to Jira. Slack and the shared OneDrive folder stay off either way.
 
 ## How the safety works
 
-- The staging folder holds a `.staging` marker file, and the launcher sets `STAGING=1`. Either one makes the GUI, the Jira client and the Netlify scripts refuse to write. Even a script run by hand from the staging folder refuses.
-- The staging copy of `.env` is a copy of the live one (the API keys are needed for reading), but Slack and Netlify are switched off in code and by the launcher, whatever is in it.
+- The staging folder holds a `.staging` marker file, and the launcher sets `STAGING=1`. Either one makes the GUI, the Jira client and the upload scripts refuse to write to anything shared (the OneDrive upload goes to a throwaway temp folder; trace clean-up only reports what it would remove). Even a script run by hand from the staging folder refuses.
+- The staging copy of `.env` is a copy of the live one (the API keys are needed for reading), but Slack and the shared OneDrive folder are switched off in code and by the launcher, whatever is in it.
 - Staging never connects to the live GUI, its reports or its dashboard.
 
 ## Good to know
