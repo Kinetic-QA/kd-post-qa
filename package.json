@@ -22,7 +22,8 @@
     "staging:setup": "node scripts/staging.cjs setup",
     "staging:status": "node scripts/staging.cjs status",
     "staging:branch": "node scripts/staging.cjs branch",
-    "upload-results": "node upload-todays-results.cjs"
+    "upload-results": "node upload-todays-results.cjs",
+    "postcheck:preflight": "ts-node src/postcheck-preflight.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.105.0",

@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { SUPPORTED_TEST_TYPES } from './test-runner';
 import { getConfluencePageText, getConfluencePageChildren } from './confluence-client';
+import { standingRulesForInterpreter } from './standing-rules';
 
 const MODEL = 'claude-sonnet-4-6';
 
@@ -216,13 +217,17 @@ export async function interpretTicket(
   // Independent fetches — parallelized so a cold cache (first ticket after
   // a restart, or every 10 min once the cache expires) doesn't stack up
   // several sequential Confluence round-trips before the ticket even loads.
-  const [standingRules, workflowSkill, testCaseStandard, verificationTechniques, extraKbSections] = await Promise.all([
-    getConfluencePageText(STANDING_RULES_PAGE_ID),
+  const [standingRulesPage, workflowSkill, testCaseStandard, verificationTechniques, extraKbSections] = await Promise.all([
+    // The whole page, not the 8,000-character default, which only reached rule 3 of 31.
+    getConfluencePageText(STANDING_RULES_PAGE_ID, undefined, 200000),
     getConfluencePageText(KD_QA_WORKFLOW_SKILL_PAGE_ID),
     getConfluencePageText(TEST_CASE_STANDARD_PAGE_ID),
     getConfluencePageText(VERIFICATION_TECHNIQUES_PAGE_ID),
     getRelevantExtraKbSections(`${summary}\n${description}`),
   ]);
+  // An index of every rule plus the full text of the ones that shape what is checked;
+  // if the page can't be split into rules, fall back to its start as before.
+  const standingRules = (standingRulesPage ? standingRulesForInterpreter(standingRulesPage) : null) ?? standingRulesPage?.slice(0, 8000) ?? null;
   const ticketNumber = ticketKey.match(/-(\d+)$/)?.[1] ?? '000';
 
   const systemPrompt = `You are a QA analyst for an automated Playwright test suite covering gaming/casino websites.

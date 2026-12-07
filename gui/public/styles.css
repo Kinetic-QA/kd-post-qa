@@ -2122,3 +2122,31 @@ body.modal-open { overflow: hidden; }
 .jr-top .jr-note:last-of-type, .jr-top .jr-error { margin-bottom: 0; }
 .jr-label { text-transform: uppercase; letter-spacing: 0.03em; font-weight: 600; }
 .jr input[type="text"], .jr select, .jr textarea { background: #fafbfc; }
+
+/* ── Pre-check progress panel (what is being checked, and how each row came out) ── */
+.jp-window { background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; margin: 0 0 16px; }
+.jp-head { padding: 18px 22px 14px; border-bottom: 1px solid var(--border); }
+.jp-eyebrow { color: var(--text-secondary); font-size: 12px; margin-bottom: 4px; }
+.jp-head h3 { font-size: 18px; font-weight: 500; margin: 0; }
+.jp-status { padding: 14px 22px; background: #f6f7f9; }
+.jp-status strong { display: block; font-weight: 500; }
+.jp-status small { display: block; color: var(--text-secondary); font-size: 12px; margin-top: 4px; }
+.jp-track { height: 5px; margin-top: 12px; border-radius: 6px; background: #e4e8ed; overflow: hidden; }
+.jp-bar { height: 100%; background: var(--accent-orange); transition: width .3s; }
+.jp-list { list-style: none; margin: 0; padding: 0 22px; }
+.jp-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 10px; padding: 13px 0; border-bottom: 1px solid var(--border); align-items: start; }
+.jp-row:last-child { border-bottom: 0; }
+.jp-sym { font-size: 16px; font-weight: 600; color: var(--text-secondary); }
+.jp-name { font-weight: 500; }
+.jp-detail { color: var(--text-secondary); font-size: 12px; margin-top: 3px; overflow-wrap: anywhere; }
+.jp-pill { font-size: 12px; padding: 3px 8px; border-radius: 5px; white-space: nowrap; background: #f6f7f9; color: var(--text-secondary); }
+.jp-passed .jp-sym, .jp-passed .jp-pill { color: var(--accent-green); }
+.jp-checking .jp-sym, .jp-checking .jp-pill { color: var(--accent-orange-dark); }
+.jp-confirm .jp-sym, .jp-confirm .jp-pill { color: var(--accent-flaky); }
+.jp-problem .jp-sym, .jp-problem .jp-pill { color: var(--accent-red); }
+.jp-problem .jp-pill { background: #fdeeea; }
+.jp-decision { margin: 14px 22px 0; padding: 12px 14px; background: #f6f7f9; border-radius: 7px; }
+.jp-decision p { margin: 4px 0 0; font-size: 13px; color: var(--text-secondary); }
+.jp-foot { padding: 14px 22px; font-size: 12px; color: var(--text-secondary); }
+@media (max-width: 480px) { .jp-row { grid-template-columns: 20px 1fr; } .jp-pill { grid-column: 2; justify-self: start; } .jp-head, .jp-status, .jp-foot { padding: 14px 16px; } .jp-list { padding: 0 16px; } }
+@media (prefers-reduced-motion: reduce) { .jp-bar { transition: none; } }

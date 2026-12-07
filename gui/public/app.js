@@ -2785,6 +2785,9 @@ investigateExportBtn.addEventListener('click', () => {
   const retestText = document.getElementById('jira-retest-text');
   const readinessBox = document.getElementById('jira-readiness-box');
   const readinessList = document.getElementById('jira-readiness-list');
+  const startBox = document.getElementById('jira-startchecks-box');
+  const startList = document.getElementById('jira-startchecks-list');
+  const startRecheckBtn = document.getElementById('jira-startchecks-recheck');
   const priorsBox = document.getElementById('jira-priors-box');
   const priorsWarning = document.getElementById('jira-priors-warning');
   const priorsList = document.getElementById('jira-priors-list');
@@ -3129,6 +3132,7 @@ investigateExportBtn.addEventListener('click', () => {
     bugBox.hidden = true;
     retestBanner.hidden = true;
     readinessBox.hidden = true;
+    startBox.hidden = true;
     priorsBox.hidden = true;
     retestBox.hidden = true;
     ticketCard.hidden = true;
@@ -3255,6 +3259,7 @@ investigateExportBtn.addEventListener('click', () => {
           scopePages: data.scopePages,
           visualCheck: data.visualCheck,
           geo: data.params?.GEO,
+          requiredPlatforms: data.requiredPlatforms,
           retest: data.retest ? { flagged: data.retest.flaggedIssues } : undefined,
         };
         return;
@@ -3282,6 +3287,7 @@ investigateExportBtn.addEventListener('click', () => {
         scopePages: data.scopePages,
         evidencePlan: data.evidencePlan,
         params: data.params,
+        requiredPlatforms: data.requiredPlatforms,
         retest: data.retest ? { flagged: data.retest.flaggedIssues } : undefined,
       };
 
@@ -3303,7 +3309,9 @@ investigateExportBtn.addEventListener('click', () => {
       loadBtn.disabled = false;
       loadBtn.textContent = 'Load ticket';
       if (loadError) emit('jira:loaderror', loadError);
-      else if (loaded) emit('jira:loaded', { data: loaded, current });
+      else if (loaded) {
+        emit('jira:loaded', { data: loaded, current });
+      }
     }
   }
 
@@ -3332,8 +3340,117 @@ investigateExportBtn.addEventListener('click', () => {
     }
   });
 
+  // ── Start checks panel: shows what is being checked and how each check came out ──
+  const START_ICON = { working: '⏳', ok: '✅', warn: '⚠️', fail: '❌' };
+  const START_WORD = { working: 'Checking', ok: 'Done', warn: 'Needs confirmation', fail: 'Problem' };
+  function renderStartChecks(rows) {
+    startList.innerHTML = '';
+    for (const r of rows) {
+      const li = document.createElement('li');
+      li.textContent = `${START_ICON[r.level]} ${r.label} — ${START_WORD[r.level]}: ${r.text}`;
+      startList.appendChild(li);
+    }
+    startBox.hidden = false;
+  }
+  const vpnRow = v => ({ label: 'VPN / GEO', level: v.status === 'confirmed' ? 'ok' : v.status === 'mismatch' ? 'fail' : 'warn', text: v.message });
+  const statusRow = i => ({ label: 'Ticket status', level: i.plan.action === 'ask' ? 'fail' : 'ok', text: `${i.status}. ${i.plan.message}` });
+  const startGeo = () => current?.params?.GEO ?? current?.geo ?? '';
+  const startPlatforms = () => (current?.requiredPlatforms ?? ['desktop']).map(p => (p === 'mobile' ? 'Mobile' : 'Desktop')).join(' and ');
+  const checkPhase = () => (current?.phase === 'post-check' ? 'post-check' : 'pre-check');
+
+  async function fetchVpn() {
+    try {
+      const res = await fetch(`/jira/vpn-check?geo=${encodeURIComponent(startGeo())}`);
+      return await res.json();
+    } catch {
+      return { status: 'needs-confirmation', message: 'Could not run the VPN check. Confirm the VPN by hand.' };
+    }
+  }
+  async function fetchPlan() {
+    try {
+      const res = await fetch(`/jira/start-qa/plan?key=${encodeURIComponent(current.key)}&phase=${checkPhase()}`);
+      const data = await res.json();
+      return res.ok ? data : null;
+    } catch { return null; }
+  }
+
+  // Runs when a ticket loads (and on "Check again"): each line says what it is
+  // working on, then settles on Done, Needs confirmation or Problem.
+  async function runStartChecks() {
+    if (!current?.key) return;
+    const fixed = [
+      { label: 'Viewport', level: 'ok', text: `${startPlatforms()} — the checker sets the viewport itself when it runs.` },
+      { label: 'Assets', level: 'warn', text: 'Figma, content document and Dropbox links — confirm they are present and open when you press Check.' },
+    ];
+    let rows = [{ label: 'Ticket status', level: 'working', text: 'reading the status of the ticket…' }, { label: 'VPN / GEO', level: 'working', text: `checking where your connection appears to be (needs ${startGeo() || 'the GEO on the ticket'})…` }, ...fixed];
+    renderStartChecks(rows);
+    startRecheckBtn.disabled = true;
+    const key = current.key;
+    const [plan, vpn] = await Promise.all([
+      fetchPlan().then(p => { if (current?.key === key) { rows[0] = p ? statusRow(p) : { label: 'Ticket status', level: 'warn', text: 'could not read the status.' }; renderStartChecks(rows); } return p; }),
+      fetchVpn().then(v => { if (current?.key === key) { rows[1] = vpnRow(v); renderStartChecks(rows); } return v; }),
+    ]);
+    startRecheckBtn.disabled = false;
+    return { plan, vpn };
+  }
+  startRecheckBtn.addEventListener('click', () => runStartChecks());
+
+  // The readiness gate (Intake Workflow 4.2). Before the pass starts the QA PIC
+  // confirms the VPN/GEO, the viewport and the assets; confirming IS the approval
+  // for the one automatic move (Ready For QA -> In Review, or Approved -> Post
+  // Release QA). Asked once per loaded ticket. Returns false to stop the pass.
+  async function startGate() {
+    if (!current?.key || current.startConfirmed) return true;
+    let info;
+    try {
+      const res = await fetch(`/jira/start-qa/plan?key=${encodeURIComponent(current.key)}&phase=${current.phase === 'post-check' ? 'post-check' : 'pre-check'}`);
+      info = await res.json();
+      if (!res.ok) { alert((info.error ?? 'Could not read the ticket') + '\n\nNothing was changed.'); return false; }
+    } catch (e) {
+      alert(`Could not reach the server: ${e}`);
+      return false;
+    }
+    // The VPN is looked up again right now: an earlier "done" can go stale.
+    const vpn = await fetchVpn();
+    const vpnLine = vpn.status === 'confirmed' ? `  [x] VPN: ${vpn.message}` : `  [ ] VPN needs your confirmation: ${vpn.message}`;
+    if (vpn.status === 'mismatch') {
+      renderStartChecks([{ label: 'Ticket status', level: info.plan.action === 'ask' ? 'fail' : 'ok', text: `${info.status}. ${info.plan.message}` }, vpnRow(vpn)]);
+      alert(`The pass was not started.\n\n${vpn.message}\n\nNothing was changed. Switch the VPN and press Check again.`);
+      return false;
+    }
+    const lines = [
+      `Before starting ${current.key} (${info.status}):`,
+      '',
+      vpnLine,
+      `  [ ] ${startPlatforms()} viewport — the checker sets it itself`,
+      '  [ ] Figma / content document / Dropbox links on the ticket are present and open',
+      '',
+      info.plan.message,
+    ];
+    if (info.plan.action === 'ask') { alert(lines.join('\n')); return false; }
+    if (info.writeBlocked && info.plan.action === 'move') lines.push('', '(Staging: Jira writes are blocked, so the ticket will not really be moved.)');
+    lines.push('', 'OK = everything above is in place, start. Cancel = do not start.');
+    if (!confirm(lines.join('\n'))) return false;
+    try {
+      const res = await fetch('/jira/start-qa', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: current.key, phase: current.phase === 'post-check' ? 'post-check' : 'pre-check' }),
+      });
+      const data = await res.json();
+      if (!res.ok) { alert((data.error ?? 'Could not start') + '\n\nThe pass was not started.'); return false; }
+      current.startConfirmed = true;
+      if (data.moved || data.blocked) emit('jira:started', { key: current.key, message: data.message });
+    } catch (e) {
+      alert(`Could not reach the server: ${e}`);
+      return false;
+    }
+    return true;
+  }
+
   checkBtn.addEventListener('click', async () => {
     if (!current?.key) return;
+    if (!(await startGate())) { emit('jira:checkerror', { key: current?.key, error: 'The pass was not started (the readiness checklist was not confirmed or the ticket could not be started). Nothing was changed.' }); return; }
     resultCard.hidden = true;
     checkBtn.disabled = true;
     checkBtn.textContent = 'Running...';
@@ -3387,8 +3504,9 @@ investigateExportBtn.addEventListener('click', () => {
     }
   }
 
-  compareBtn.addEventListener('click', () => {
+  compareBtn.addEventListener('click', async () => {
     if (!current?.key) return;
+    if (!(await startGate())) { emit('jira:checkerror', { key: current?.key, error: 'The pass was not started (the readiness checklist was not confirmed or the ticket could not be started). Nothing was changed.' }); return; }
     runCompare(current, compareBtn, '▶ Compare');
   });
 
@@ -3429,12 +3547,29 @@ investigateExportBtn.addEventListener('click', () => {
         alert('This post-check found issues. Draft the new bug ticket(s) first, or tick "I\'ll file the new ticket(s) by hand".');
         return;
       }
+      // Pre-check FAIL: the ticket goes back to a developer, and the person is
+      // always asked who (Ophir Oren is the default). Cancel = assign nobody.
+      let handTo = null;
+      if (current.phase === 'pre-check' && resultStatusPill.textContent === 'FAIL') {
+        try {
+          const dev = await (await fetch('/jira/developers')).json();
+          const list = dev.options ?? [];
+          if (list.length) {
+            const lines = list.map((u, i) => `${i + 1} = ${u.displayName}${i === 0 ? ' (default)' : ''}`).join('\n');
+            const answer = prompt(`This pre-check failed, so the ticket goes back to Reopened.\nWho should it be assigned to?\n\n${lines}\n0 = nobody, I'll assign it myself\n\nType a number:`, '1');
+            if (answer === null) return;
+            const chosen = list[Number(answer) - 1];
+            if (chosen) handTo = chosen;
+          }
+        } catch { /* the list is a convenience — without it nobody is assigned and a warning says so */ }
+      }
       const post = reviseExisting => fetch('/jira/commit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           key: current.key,
           reviseExisting,
+          ...(handTo ? { assignTo: handTo.accountId, assignToName: handTo.displayName } : {}),
           ...(needTickets ? (bugSkip.checked ? { skipTickets: true } : { tickets: collectBugTickets() }) : {}),
         }),
       });
@@ -3469,6 +3604,8 @@ investigateExportBtn.addEventListener('click', () => {
 
   window.JiraChecker = {
     load: loadTicket,
+    // Runs the status and VPN start checks now (fresh, when the checker is started): { plan, vpn }.
+    startChecks: () => runStartChecks(),
     // Runs whichever check suits the loaded ticket (functional spec or visual compare).
     runCheck() {
       if (!current?.key) return false;

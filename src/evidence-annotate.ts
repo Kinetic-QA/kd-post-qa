@@ -16,6 +16,9 @@ export interface EvidenceCaption {
   url?: string;
   geo?: string;
   platform?: string;
+  // Optional box around the area the finding is about, as fractions (0-1) of the
+  // image: x/y = top-left corner, width/height = size. Drawn in the verdict colour.
+  box?: { x: number; y: number; width: number; height: number } | null;
   // dd/mm/yyyy
   date: string;
 }
@@ -37,6 +40,34 @@ function wrap(text: string, max: number): string[] {
     return kept;
   }
   return lines;
+}
+
+// A phone screenshot taken at a pixel ratio above 1 (Pixel 5 is 2.75) is that many
+// times wider than the page the phone really shows, so the caption's measured
+// width would read 1081px for a 393px view. Shrinking by the pixel ratio puts it
+// back in page pixels. Never throws: the original comes back if it can't be done.
+export async function toPagePixels(input: Buffer, pixelRatio: number): Promise<Buffer> {
+  if (!(pixelRatio > 1)) return input;
+  try {
+    const meta = await sharp(input).metadata();
+    if (!meta.width || meta.width < 2) return input;
+    return await sharp(input).resize({ width: Math.max(1, Math.round(meta.width / pixelRatio)) }).png().toBuffer();
+  } catch {
+    return input;
+  }
+}
+
+// A normalised box turned into pixels inside the image, or null when it is
+// missing, not numbers, or too small/odd to be a real area (no box beats a wrong one).
+export function boxRect(box: EvidenceCaption['box'], width: number, height: number): { left: number; top: number; width: number; height: number } | null {
+  if (!box) return null;
+  const { x, y, width: w, height: h } = box;
+  if (![x, y, w, h].every(n => Number.isFinite(n)) || w <= 0.01 || h <= 0.01) return null;
+  const left = Math.max(0, Math.min(width - 1, Math.round(x * width)));
+  const top = Math.max(0, Math.min(height - 1, Math.round(y * height)));
+  const right = Math.max(left + 1, Math.min(width, Math.round((x + w) * width)));
+  const bottom = Math.max(top + 1, Math.min(height, Math.round((y + h) * height)));
+  return { left, top, width: right - left, height: bottom - top };
 }
 
 export const todayDdMmYyyy = (): string =>
@@ -86,9 +117,18 @@ export async function annotateEvidence(input: Buffer, caption: EvidenceCaption):
       `<svg xmlns="http://www.w3.org/2000/svg" width="${outerW}" height="${barHeight}"><rect width="${outerW}" height="${barHeight}" fill="${colour}"/>${textSvg}</svg>`,
     );
 
+    const layers: Array<{ input: Buffer; left: number; top: number }> = [{ input, left: border, top: border }];
+    const frame = boxRect(caption.box, width, height);
+    if (frame) {
+      const stroke = Math.max(4, Math.round(width * 0.004));
+      layers.push({
+        input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect x="${frame.left + stroke / 2}" y="${frame.top + stroke / 2}" width="${Math.max(1, frame.width - stroke)}" height="${Math.max(1, frame.height - stroke)}" fill="none" stroke="${colour}" stroke-width="${stroke}"/></svg>`),
+        left: border, top: border,
+      });
+    }
     const buffer = await sharp({ create: { width: outerW, height: outerH, channels: 3, background: colour } })
       .composite([
-        { input, left: border, top: border },
+        ...layers,
         { input: barSvg, left: 0, top: height + border * 2 },
       ])
       .png()

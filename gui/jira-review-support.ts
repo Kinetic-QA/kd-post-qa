@@ -4,7 +4,8 @@
 //   a) the description and the latest comment point to different links;
 //   b) the ticket gives no expected result (or says it is still to follow);
 //   c) the ticket names desktop and mobile but only one was checked;
-//   d) the ticket's market is not on the recorded brand/GEO list.
+//   d) a market the ticket lists is not on the recorded brand/GEO list (Standing
+//      Rules #31 — it is not checked, and Remarks says so in the standard's words).
 // A question never changes what the ticket says — an answer only tells the
 // check what to use as its baseline.
 
@@ -23,6 +24,37 @@ export const REVIEW_STANDARDS_PAGES: Array<{ id: string; title: string }> = [
   { id: '298385411', title: 'QA Test Intake Workflow (draft)' },
   { id: '288980995', title: 'Post-Check Standard' },
 ];
+
+// ── Markets listed on a ticket ──────────────────────────────────────────────
+
+// The market codes a ticket lists on a "GEO:", "GEOs:", "Market:" or "Affected
+// GEO" line, e.g. "GEOs: UK, IE, DE" or "Market - COM / CA". Only an explicit
+// label is read; the code is never guessed from prose.
+const MARKET_LINE = /(?:^|\n)[\s*_#>-]*(?:affected\s+)?(?:geos?|markets?)\b[^:\n–-]*[:–-]\s*([^\n]+)/gi;
+const NOT_A_MARKET = new Set(['ALL', 'TBC', 'TBD', 'N/A', 'NA', 'ANY', 'BOTH', 'GEO', 'GEOS']);
+
+export function listedMarkets(description: string): string[] {
+  const out: string[] = [];
+  for (const m of String(description ?? '').matchAll(MARKET_LINE)) {
+    for (const raw of m[1].split(/[,/&+;]|\band\b/i)) {
+      const code = raw.replace(/[()*_.]/g, '').trim().toUpperCase();
+      if (/^[A-Z]{2,3}(-[A-Z]{2})?$/.test(code) && !NOT_A_MARKET.has(code) && !out.includes(code)) out.push(code);
+    }
+  }
+  return out;
+}
+
+// How the comment's Remarks names a brand ("recorded Ice36 GEO list").
+const BRAND_NAMES: Record<string, string> = { I36: 'Ice36' };
+
+// The Remarks line Standing Rules #31 prescribes for a listed market that is
+// not on the recorded list: "DE is listed in the ticket but is not on the
+// recorded Ice36 GEO list, so it was not checked."
+export function notCheckedMarketRemark(brand: string, markets: string[]): string {
+  const name = BRAND_NAMES[brand.toUpperCase()] ?? brand;
+  const list = markets.length > 1 ? `${markets.slice(0, -1).join(', ')} and ${markets[markets.length - 1]} are` : `${markets[0]} is`;
+  return `${list} listed in the ticket but ${markets.length > 1 ? 'are' : 'is'} not on the recorded ${name} GEO list, so ${markets.length > 1 ? 'they were' : 'it was'} not checked.`;
+}
 
 export type ReviewPlatform = 'desktop' | 'mobile';
 
@@ -55,6 +87,8 @@ export interface ReviewDecision {
   affectsFindingIds: string[];
   // True when the answer should be followed by a recheck before posting.
   needsRecheck: boolean;
+  // Market question only: the Remarks line to post if "Do not check" is chosen.
+  notCheckedRemark?: string;
 }
 
 export interface DecisionInput {
@@ -63,6 +97,7 @@ export interface DecisionInput {
   brand?: string;
   geo?: string;
   marketRecorded: boolean;            // is brand+geo on the Brands & GEO Mapping list?
+  otherUnrecordedMarkets?: string[];  // other markets the ticket lists that are not on that list
   requiredPlatforms: ReviewPlatform[];
   checkedPlatforms: ReviewPlatform[];
   hasCheckableStatements: boolean;    // did the interpreter find anything to verify?
@@ -121,14 +156,18 @@ export function buildDecisions(i: DecisionInput): ReviewDecision[] {
   }
 
   // d) Market not on the recorded list (Standing Rules #31 — not checked).
-  if (i.brand && i.geo && !i.marketRecorded) {
+  const unrecorded = [...(i.geo && !i.marketRecorded ? [i.geo] : []), ...(i.otherUnrecordedMarkets ?? [])]
+    .filter((m, n, all) => all.indexOf(m) === n);
+  if (i.brand && unrecorded.length > 0) {
+    const names = unrecorded.join(' and ');
     decisions.push({
       id: 'market-not-recorded',
-      question: `${i.geo} is listed on the ticket but is not on the recorded ${i.brand} market list. How should it be handled?`,
+      question: `${names} ${unrecorded.length > 1 ? 'are' : 'is'} listed on the ticket but ${unrecorded.length > 1 ? 'are' : 'is'} not on the recorded ${i.brand} market list. How should ${unrecorded.length > 1 ? 'they' : 'it'} be handled?`,
       why: 'The Brands & GEO Mapping page does not record this market for the brand, so there is no confirmed site to check.',
-      options: [`Do not check ${i.geo} and note that in Remarks`, `Check ${i.geo} anyway on the URL I provide`],
+      options: [`Do not check ${names} and note that in Remarks`, `Check ${names} anyway on the URL I provide`],
       affectsFindingIds: ['automated-check'],
       needsRecheck: false,
+      notCheckedRemark: notCheckedMarketRemark(i.brand, unrecorded),
     });
   }
 

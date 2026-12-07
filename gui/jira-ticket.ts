@@ -21,6 +21,7 @@ import { JiraClient } from '../src/jira-client';
 import { getConfluencePageText, getConfluencePageVersion } from '../src/confluence-client';
 import { MODEL } from './visual-compare';
 import { verifyAffectsVersion } from './jira-checker-support';
+import { adviceProblems } from './finding-wording';
 
 // Who a new ticket can be assigned to, looked up in Jira by name (never a
 // guessed account id). Rosters per the Confluence "Team & Resource Directory"
@@ -262,15 +263,20 @@ const STANDARDS_MAX_CHARS = 60000;
 // GUI" (2026-10-08). Also in v6: the draft states the footer version and the
 // Affects Version it maps to, and after creation the ticket is read back and the
 // Affects Version compared again (see verifyAffectsVersion).
-// Still open on the QA PIC's side (not decided by this code, re-check when
-// these pages change): Actual-vs-Expected order (the Protocol contradicts
-// itself; this file uses Actual first, as the Bug Ticket Standard does).
+// Actual-vs-Expected order: Actual first, then Expected (confirmed by the QA
+// PIC 2026-12-05, matching the Bug Ticket Standard). The Confluence pages still
+// list it as open (the Protocol contradicts itself), so re-check when they change.
+// Expected normally comes from the ticket, or from the live site when the bug is
+// found on QA and not on live.
 export const CHECKS_WRITTEN_AGAINST = {
-  asOf: '2026-12-02',
+  asOf: '2026-12-07',
   pages: [
     { id: BUG_STANDARD_PAGE_ID, title: 'Bug Ticket Standard', version: 6 },
     { id: PROTOCOL_PAGE_ID, title: 'QA Reporting Protocols & Guidelines 2026', version: 7 },
     { id: '281870363', title: 'Kinetic Digital — Brands & GEO Mapping', version: 3 }, // basis of the COM-vs-UK rule
+    { id: '282001429', title: 'QA Lessons — Standing Rules', version: 16 }, // basis of the no-advice (#28) and unrecorded-market (#31) checks
+    { id: '281739267', title: 'QA Role & Working Conventions', version: 7 }, // basis of the Ophir-default assignee and the both-platform rule
+    { id: '298385411', title: 'QA Test Intake Workflow (draft)', version: 13 }, // basis of the readiness checks and post-check status moves
   ],
 };
 
@@ -503,6 +509,7 @@ Rules:
 - Use the evidence gathered from the run: put the exact page address and what the site answered (for example "returns HTTP 404, page not found") into actualResult, and a "Checked again just now" line as a re-check, worded as "Re-checked: still returns ...". If it says the check passed in an earlier run, say so in impactNotes with the time. Use only what those lines say.
 - A page address in the evidence that the site answered with an error is the BROKEN DESTINATION, not where a visitor starts. affectedPages lists the page the visitor was on when they used the link or button (from the test's steps and the base URL), and the broken address is named separately in actualResult. Never make the broken address the page to open in the steps.
 - Never write the words "true", "false", "expected" or "received" about the test's own checks. Say in everyday words what the visitor sees.
+- Findings are observations, not instructions (Standing Rules #28): summaryOfBug, actualResult and impactNotes say what was seen and where it differs from what was expected. Never tell the developer what to do or how to fix it (no "resize it to…", "should be changed", "please fix", no suggestions or recommendations).
 - Plain language a non-developer teammate can follow.${noticedRules}`;
 
     let ai: any;
@@ -621,6 +628,14 @@ Rules:
     for (const key of SECTION_KEYS) if (!sections[key]) problems.push(`"${SECTION_LABELS[key]}" is empty.`);
     if (sections.stepsToReplicate && !/https?:\/\//i.test(sections.stepsToReplicate.split('\n')[0] ?? '')) problems.push('Steps to Replicate must open with a real URL.');
     if (/^com$/i.test(sections.affectedGeo.trim()) && ['GC', 'SC', 'SNG'].includes(brand)) problems.push(`${brand}'s .com site is the UK site — Affected GEO should say UK, not COM.`);
+    // Standing Rules #28: findings say what was observed, never what to fix.
+    // Expected Result is left alone — it states what the ticket asks for.
+    problems.push(...adviceProblems({
+      Summary: summary,
+      [SECTION_LABELS.summaryOfBug]: sections.summaryOfBug,
+      [SECTION_LABELS.actualResult]: sections.actualResult,
+      [SECTION_LABELS.impactNotes]: sections.impactNotes,
+    }));
     const priority = str(draft?.priority);
     const assigneeId = str(draft?.assigneeAccountId);
     if (!assigneeId) problems.push('No assignee — choose the developer to assign it to.');

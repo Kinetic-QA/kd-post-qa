@@ -13,11 +13,13 @@ import type { Express, Request, Response } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { JiraClient, JiraComment } from '../src/jira-client';
+import axios from 'axios';
+import { JiraClient, JiraComment, jiraWriteBlockedReason } from '../src/jira-client';
 import { parseTestType } from '../src/requirements-parser';
 import { interpretTicket, normalizeEvidencePlan, splitOutOfScope, VisualCheckKind, DraftedTestCase, EvidenceTarget } from '../src/ticket-interpreter';
 import { resolveTestFile, runPlaywrightTestAsync, SUPPORTED_TEST_TYPES, TestRunResult } from '../src/test-runner';
-import { buildDecisions, detectPlatforms, ReviewPlatform } from './jira-review-support';
+import { buildDecisions, detectPlatforms, ReviewPlatform, listedMarkets } from './jira-review-support';
+import { adviceSentences } from './finding-wording';
 import { getQAUrl, getLiveUrl, getBrandEntry, resolveBrandFromProjectKey } from '../helpers/brand-urls';
 import {
   buildCommentAdf, commentPreviewText, adfDocToPreviewText,
@@ -28,14 +30,15 @@ import {
 } from '../src/jira-comment';
 import {
   parseQaComments, findSamePassComment, detectRetest, buildReadiness,
-  RetestInfo, ReadinessItem, passedTestTitles, verifyAffectsVersion,
+  RetestInfo, ReadinessItem, passedTestTitles, platformsActuallyRun, readRunAttempts, refineAttempts, verifyAffectsVersion, postCheckTransitionPlan, resolveTransition, startQaPlan, vpnVerdict, IpLocation,
 } from './jira-checker-support';
 import {
   draftBugTickets, normaliseBugEdit, checkBugEdit, buildBugFields,
 } from './jira-checker-bug';
 import { captureFullPageScreenshot, captureMultipleFrames } from './screenshot-capture';
 import { compareVisual, VisualCompareResult } from './visual-compare';
-import { annotateEvidence } from '../src/evidence-annotate';
+import { devices } from '@playwright/test';
+import { annotateEvidence, toPagePixels } from '../src/evidence-annotate';
 import { captureBulletEvidence, BulletEvidence } from './evidence-capture';
 
 // What a "visual check" needs varies by kind — situational, not fixed:
@@ -48,13 +51,39 @@ type VisualCheckOption =
   | { kind: 'site-vs-site'; qaUrl: string; liveUrl: string }
   | { kind: 'asset-vs-site'; attachmentUrl: string; attachmentFilename: string; siteUrl: string };
 
+// The mobile test project emulates this phone (playwright.config.ts).
+const MOBILE_PIXEL_RATIO = devices['Pixel 5'].deviceScaleFactor ?? 1;
+
 const TRANSITION_IN_REVIEW  = process.env.JIRA_TRANSITION_IN_REVIEW  ?? '71';
 const TRANSITION_APPROVED   = process.env.JIRA_TRANSITION_APPROVED   ?? '101';
 // Transition 81 is In Review → Reopened (see .env.example); the env var name is
 // a legacy label.
 const TRANSITION_REOPENED = process.env.JIRA_TRANSITION_QA_REJECTED ?? '81';
 const TRANSITION_ON_HOLD    = process.env.JIRA_TRANSITION_ON_HOLD    ?? '11';
-const TRANSITION_POST_RELEASE_CLOSED = process.env.JIRA_TRANSITION_POST_RELEASE_CLOSED ?? '191';
+
+// The developers a failed pre-check can be handed to. Ophir Oren is the default
+// (Bug Ticket Standard v6, Protocol §4.9 step 12) and the person is always asked;
+// the others stay as options. Problems come back as plain flags, never thrown.
+const ASSIGNEE_NAMES = ['Ophir', 'Oleg', 'Gerline'];
+async function findDevelopers(jira: JiraClient): Promise<{ options: Array<{ accountId: string; displayName: string }>; flags: string[] }> {
+  const options: Array<{ accountId: string; displayName: string }> = [];
+  const flags: string[] = [];
+  const nameMatches = await Promise.all(ASSIGNEE_NAMES.map(n => jira.searchUsers(n)));
+  ASSIGNEE_NAMES.forEach((name, i) => {
+    const hits = (nameMatches[i] ?? []).filter(u => u.displayName.toLowerCase().includes(name.toLowerCase()));
+    if (hits.length === 1) options.push(hits[0]);
+    else flags.push(hits.length === 0 ? `Could not find "${name}" in Jira — use the search box.` : `Found ${hits.length} people matching "${name}" — use the search box to pick the right one.`);
+  });
+  return { options, flags };
+}
+
+// Reads the moves Jira offers this ticket and sends the one that matches the
+// expected id AND name (resolveTransition); sends nothing when it can't be sure.
+async function moveTicket(jira: JiraClient, key: string, wantedId: string): Promise<void> {
+  const resolved = resolveTransition(await jira.getTransitions(key), wantedId);
+  if ('error' in resolved) throw new Error(resolved.error);
+  await jira.transitionTicket(key, resolved.id);
+}
 
 // Pre-check: ticket is in "Ready For QA" — first-time verification before
 // release, ends in Approved/Reopened.
@@ -196,6 +225,8 @@ interface SessionExtras {
   // Plain factual notes from the JIRA Checker review page (a question the
   // person answered, for example) — added to Remarks, never to findings.
   reviewRemarks?: string[];
+  // The platforms the automated test really covered (read from its results).
+  platformsRun?: ReviewPlatform[];
   retest?: RetestContext;
   // New bug tickets already created for this pass, by draft id — a retry after
   // a partial failure never files a duplicate.
@@ -280,8 +311,8 @@ async function annotatedEvidence(s: CheckSession): Promise<{ images: EvidenceIma
   const verdict = sessionSuccess(s) ? 'pass' : 'fail';
   const date = commentDate();
   const warnings: string[] = [];
-  const draw = async (raw: Buffer, filename: string, label: string | undefined, url: string | undefined): Promise<EvidenceImage> => {
-    const out = await annotateEvidence(raw, { verdict, label, url, geo: s.geo, platform: 'Desktop', date });
+  const draw = async (raw: Buffer, filename: string, label: string | undefined, url: string | undefined, platform: 'Desktop' | 'Mobile' = 'Desktop', box?: { x: number; y: number; width: number; height: number } | null): Promise<EvidenceImage> => {
+    const out = await annotateEvidence(raw, { verdict, label, url, geo: s.geo, platform, date, box });
     if (out.error) warnings.push(`Could not annotate ${filename}, so it is attached as captured: ${out.error}`);
     // The annotated image is always a PNG, whatever the source format was.
     return { filename: out.error ? filename : filename.replace(/\.[^.]+$/, '') + '.png', buffer: out.buffer };
@@ -296,15 +327,25 @@ async function annotatedEvidence(s: CheckSession): Promise<{ images: EvidenceIma
     };
   }
   if (s.kind === 'playwright') {
+    const platformOf = s.testResult.screenshotPlatforms ?? {};
+    const labelled = Object.values(platformOf).includes('Mobile');
     for (const p of s.testResult.screenshotPaths) {
-      images.push(await draw(fs.readFileSync(p), path.basename(p), undefined, s.url));
+      const platform = platformOf[p] ?? 'Desktop';
+      // A mobile shot is taken at the phone's pixel ratio; bring it back to page
+      // pixels so the caption's measured width is the real one.
+      const raw = platform === 'Mobile' ? await toPagePixels(fs.readFileSync(p), MOBILE_PIXEL_RATIO) : fs.readFileSync(p);
+      // Desktop and mobile shots share file names, so say which is which.
+      const name = labelled ? platform.toLowerCase() + '-' + path.basename(p) : path.basename(p);
+      images.push(await draw(raw, name, undefined, s.url, platform));
     }
   } else if (s.visualKind === 'site-vs-site') {
     images.push(await draw(s.qaBuffer, 'qa-site.png', 'QA site', s.qaUrl));
     images.push(await draw(s.prodBuffer, 'production-site.png', 'Production site', s.liveUrl));
   } else {
     for (let i = 0; i < s.siteBuffers.length; i++) {
-      images.push(await draw(s.siteBuffers[i], `site-frame-${i}.png`, `Live site, frame ${i + 1} of ${s.siteBuffers.length}`, s.siteUrl));
+      // On a FAIL the AI's own box marks the discrepant area on the frame it picked.
+      const box = verdict === 'fail' && i === s.result.bestFrameIndex ? s.result.boundingBox : null;
+      images.push(await draw(s.siteBuffers[i], `site-frame-${i}.png`, `Live site, frame ${i + 1} of ${s.siteBuffers.length}`, s.siteUrl, 'Desktop', box));
     }
   }
   return { images, warnings };
@@ -380,7 +421,8 @@ function bulletDocs(s: CheckSession, urls?: string[][]): DocBullet[] | undefined
 
 // "Desktop/Mobile" once any bullet carries a mobile screenshot (Standing Rules #12).
 function platformLabel(s: CheckSession): string | undefined {
-  const platforms = new Set((s.bulletEvidence ?? []).flatMap(b => b.images.map(i => i.platform)));
+  const platforms = new Set<string>((s.bulletEvidence ?? []).flatMap(b => b.images.map(i => i.platform)));
+  for (const p of s.platformsRun ?? []) platforms.add(p === 'mobile' ? 'Mobile' : 'Desktop');
   if (platforms.has('Desktop') && platforms.has('Mobile')) return 'Desktop/Mobile';
   return platforms.has('Mobile') ? 'Mobile' : undefined;
 }
@@ -627,7 +669,9 @@ export function registerJiraCheckerRoutes(app: Express): void {
     // them as "Decision needed" (rules in jira-review-support.ts).
     const willRunFunctional = Boolean(testType && resolveTestFile(testType));
     const requiredPlatforms = detectPlatforms([ticket.description, ...testCases.map(tc => tc.platform ?? '')].join('\n'));
-    const checkedPlatforms: ReviewPlatform[] = willRunFunctional ? ['desktop', 'mobile'] : ['desktop'];
+    // Desktop always runs; the mobile project is added when the ticket names mobile
+    // (see handleCheck). A visual check covers desktop only.
+    const checkedPlatforms: ReviewPlatform[] = willRunFunctional && requiredPlatforms.includes('mobile') ? ['desktop', 'mobile'] : ['desktop'];
     const qaIds = new Set(qaComments.map(q => q.id));
     const decisions = buildDecisions({
       description: ticket.description,
@@ -635,6 +679,11 @@ export function registerJiraCheckerRoutes(app: Express): void {
       brand: resolvedBrand ?? undefined,
       geo: params.GEO,
       marketRecorded: resolvedBrand && params.GEO ? getBrandEntry(resolvedBrand, params.GEO) !== null : true,
+      // Standing Rules #31: every market the ticket lists, not only the one the
+      // interpreter picked, must be on the recorded list for the brand.
+      otherUnrecordedMarkets: resolvedBrand
+        ? listedMarkets(ticket.description).filter(m => getBrandEntry(resolvedBrand, m) === null)
+        : [],
       requiredPlatforms,
       checkedPlatforms,
       hasCheckableStatements: checkItems.length > 0,
@@ -812,6 +861,7 @@ export function registerJiraCheckerRoutes(app: Express): void {
     delete process.env.TEST_BRAND;
     delete process.env.TEST_GEO;
     delete process.env.TEST_ENV;
+    delete process.env.TEST_MOBILE;
     for (const k of Object.keys(process.env)) {
       if (k.startsWith('QA_')) delete process.env[k];
     }
@@ -847,16 +897,41 @@ export function registerJiraCheckerRoutes(app: Express): void {
       process.env[k.startsWith('QA_') ? k : `QA_${k}`] = String(v);
     }
 
+    // The mobile project only exists when TEST_MOBILE=true (playwright.config.ts),
+    // so it is switched on when the ticket names mobile — otherwise the run is
+    // desktop only, and says so.
+    const wantsMobile = Array.isArray(req.body?.requiredPlatforms) && req.body.requiredPlatforms.includes('mobile');
+    if (wantsMobile) process.env.TEST_MOBILE = 'true';
+
     let testResult: CheckedRun;
+    let platformsRun: ReviewPlatform[] = ['desktop'];
     try {
       const startedAt = Date.now();
       setProgress(key, 'test', `Running the automated ${testType} test on ${params?.BRAND ?? ''} ${params?.GEO ?? ''}…`.replace(/\s+/g, ' '));
       testResult = await runPlaywrightTestAsync(testType, testFile, line => setProgress(key, 'test', `Automated test: ${line}`));
       testResult.passedTests = passedTestTitles(process.env.TEST_BRAND, process.env.TEST_GEO, startedAt);
+      // What really ran, read from the results — not what was asked for. If the
+      // results can't be read, only desktop is claimed.
+      platformsRun = platformsActuallyRun(process.env.TEST_BRAND, process.env.TEST_GEO, startedAt) ?? ['desktop'];
+      // One settled attempt per platform (the config retries a failing test once),
+      // with errors and screenshots labelled by platform and repeats dropped.
+      const attempts = readRunAttempts(process.env.TEST_BRAND, process.env.TEST_GEO, startedAt);
+      if (attempts) {
+        const refined = refineAttempts(attempts);
+        if (refined.errors.length > 0) testResult.errors = refined.errors;
+        if (refined.screenshots.length > 0) {
+          testResult.screenshotPaths = refined.screenshots.map(x => x.path);
+          testResult.screenshotPlatforms = Object.fromEntries(refined.screenshots.map(x => [x.path, x.platform]));
+        }
+      }
     } catch (e) {
       setProgress(key, 'failed', `The test runner failed: ${getErrorMessage(e)}`, true);
       res.status(500).json({ error: `Test runner failed: ${getErrorMessage(e)}` });
       return;
+    } finally {
+      // This server also starts the GUI's own test runs; the mobile switch must not
+      // leak into them.
+      delete process.env.TEST_MOBILE;
     }
     setProgress(key, 'evidence', 'Test finished — capturing screenshots for the comment…');
 
@@ -866,6 +941,7 @@ export function registerJiraCheckerRoutes(app: Express): void {
       testResult, phase, geo: params?.GEO,
       url: params?.QA_BASE_URL,
       remarks: postCheckRemarks(phase, params?.GEO),
+      platformsRun,
       retest: retestFromBody(req.body?.retest, testResult.success),
     };
     // One screenshot set per Documentation bullet, boxed on the live page —
@@ -919,8 +995,8 @@ export function registerJiraCheckerRoutes(app: Express): void {
       evidenceWarnings: [...captureWarnings, ...evidence.warnings],
       videoFilenames,
       preview: sessionPreview(session),
-      // Desktop and mobile projects both run for every GEO (playwright.config.ts).
-      platformsChecked: ['desktop', 'mobile'] as ReviewPlatform[],
+      // Only what the test's own results show ran (mobile needs TEST_MOBILE=true).
+      platformsChecked: platformsRun,
     });
     setProgress(key, 'done', 'Check complete.', true);
   };
@@ -1129,25 +1205,18 @@ export function registerJiraCheckerRoutes(app: Express): void {
     });
 
     const flags: string[] = [];
-    // Ophir Oren is the default developer (Bug Ticket Standard v6, Protocol §4.9
-    // step 12) and the person is always asked; the others stay as options.
-    const ASSIGNEES = ['Ophir', 'Oleg', 'Gerline'];
     try {
-      const [versions, fields, nameMatches] = await Promise.all([
+      const [versions, fields, developers] = await Promise.all([
         jira.getProjectVersions(ticket.projectKey),
         jira.getIssueTypeFields(ticket.projectKey, 'Bug'),
-        Promise.all(ASSIGNEES.map(n => jira.searchUsers(n))),
+        findDevelopers(jira),
       ]);
       if (!fields) flags.push(`Jira space ${ticket.projectKey} has no "Bug" work type.`);
       const next = versions.find(v => /next/i.test(v.name) && !v.archived) ?? null;
       if (!next) flags.push(`No "Next" Fix Version found in ${ticket.projectKey} — set it after creating.`);
       const priorityOptions = fields?.fields?.priority?.allowedValues ?? [];
-      const assigneeOptions: Array<{ accountId: string; displayName: string }> = [];
-      ASSIGNEES.forEach((name, i) => {
-        const hits = (nameMatches[i] ?? []).filter(u => u.displayName.toLowerCase().includes(name.toLowerCase()));
-        if (hits.length === 1) assigneeOptions.push(hits[0]);
-        else flags.push(hits.length === 0 ? `Could not find "${name}" in Jira — use the search box.` : `Found ${hits.length} people matching "${name}" — use the search box to pick the right one.`);
-      });
+      const assigneeOptions = developers.options;
+      flags.push(...developers.flags);
       flags.push('Affects Version and the x.xx-post label come from the version shown in the site footer (e.g. "V: 2.19.0") — choose the matching version and enter the label. They are never guessed.');
       if (!liveUrl) flags.push(`No live URL is configured for ${brand} ${geo || '(GEO unknown)'} — enter the page URL in Steps to Replicate.`);
       res.json({
@@ -1164,6 +1233,72 @@ export function registerJiraCheckerRoutes(app: Express): void {
       });
     } catch (e) {
       res.status(502).json({ error: `Could not read Jira for the ticket options: ${getErrorMessage(e)}` });
+    }
+  }));
+
+  // Where this machine's traffic appears to come from, compared with the ticket's GEO.
+  // Read-only; the lookup service is the one the team already uses by hand.
+  app.get('/jira/vpn-check', wrapAsync(async (req, res) => {
+    const geo = String(req.query?.geo ?? '').slice(0, 12);
+    let found: IpLocation | null = null;
+    try {
+      const r = await axios.get('https://ipinfo.io/json', { timeout: 6_000 });
+      if (typeof r.data?.country === 'string') found = { country: r.data.country, region: String(r.data.region ?? ''), city: String(r.data.city ?? '') };
+    } catch { /* a failed lookup becomes "confirm by hand", never an error */ }
+    res.json(vpnVerdict(geo, found));
+  }));
+
+  // The readiness gate: what would happen to the ticket's status as the pass starts.
+  // Read-only — the QA PIC sees this in the checklist before confirming.
+  app.get('/jira/start-qa/plan', wrapAsync(async (req, res) => {
+    const key = extractIssueKey(String(req.query?.key ?? ''));
+    const phase: CheckPhase = req.query?.phase === 'post-check' ? 'post-check' : 'pre-check';
+    if (!key) { res.status(400).json({ error: 'Missing ticket key' }); return; }
+    try {
+      const status = (await new JiraClient().getTicket(key)).status;
+      res.json({ status, plan: startQaPlan(status, phase), writeBlocked: jiraWriteBlockedReason() });
+    } catch (e) {
+      res.status(502).json({ error: `Could not read ${key} from Jira: ${getErrorMessage(e)}` });
+    }
+  }));
+
+  // Starts the QA once the QA PIC has confirmed VPN/GEO, viewport and assets (Intake
+  // §4.2): the status is read again, then moved only where the standard says so
+  // (Ready For QA -> In Review; Approved -> Post Release QA). No second prompt — the
+  // confirmed checklist IS the approval. Anything else changes nothing.
+  app.post('/jira/start-qa', wrapAsync(async (req, res) => {
+    const key = extractIssueKey(String(req.body?.key ?? ''));
+    const phase: CheckPhase = req.body?.phase === 'post-check' ? 'post-check' : 'pre-check';
+    if (!key) { res.status(400).json({ error: 'Missing ticket key' }); return; }
+    let jira: JiraClient;
+    let status: string;
+    try {
+      jira = new JiraClient();
+      status = (await jira.getTicket(key)).status;
+    } catch (e) {
+      res.status(502).json({ error: `Could not read ${key} from Jira: ${getErrorMessage(e)}. Nothing was changed.` });
+      return;
+    }
+    const plan = startQaPlan(status, phase);
+    if (plan.action === 'ask') { res.status(422).json({ error: plan.message, status }); return; }
+    if (plan.action === 'none') { res.json({ moved: false, status, message: plan.message }); return; }
+    const blocked = jiraWriteBlockedReason();
+    if (blocked) { res.json({ moved: false, status, blocked: true, message: `Staging: ${key} was not moved (${plan.from} -> ${plan.to}). ${blocked}` }); return; }
+    try {
+      await moveTicket(jira, key, plan.transitionId);
+      res.json({ moved: true, status: plan.to, message: `${key}: ${plan.from} -> ${plan.to}` });
+    } catch (e) {
+      res.status(502).json({ error: `Could not move ${key} from ${plan.from} to ${plan.to}: ${getErrorMessage(e)}. Nothing else was changed — fix it in Jira or ask the QA PIC.`, status });
+    }
+  }));
+
+  // The developers offered when a failed pre-check is committed (read-only).
+  app.get('/jira/developers', wrapAsync(async (_req, res) => {
+    try {
+      const { options, flags } = await findDevelopers(new JiraClient());
+      res.json({ options, flags });
+    } catch (e) {
+      res.status(502).json({ error: `Could not read the developer list from Jira: ${getErrorMessage(e)}` });
     }
   }));
 
@@ -1192,6 +1327,9 @@ export function registerJiraCheckerRoutes(app: Express): void {
     }
 
     const warnings: string[] = [];
+    // Who a failed pre-check is handed to: only an Atlassian account id the QA PIC picked.
+    const assignToId = /^[A-Za-z0-9:_-]{6,128}$/.test(String(req.body?.assignTo ?? '')) ? String(req.body.assignTo) : '';
+    const assignToName = String(req.body?.assignToName ?? '').slice(0, 80);
 
     // One QA comment per pass: a comment from this account for this phase and
     // date already on the ticket is revised in place, never duplicated
@@ -1205,7 +1343,43 @@ export function registerJiraCheckerRoutes(app: Express): void {
     } catch (e) {
       warnings.push(`Could not check for an existing comment for this pass: ${getErrorMessage(e)} — check the ticket for a duplicate.`);
     }
+    // Standing Rules #28: Remarks (the person's own words and answers) must not
+    // tell anyone how to fix anything — blocked before anything is written. The
+    // findings themselves come from the check, so advice there is flagged, not
+    // blocked: the person reads it before approving.
+    const remarkAdvice = adviceSentences([...(session.remarks ?? []), ...(session.reviewRemarks ?? [])].join('\n'));
+    if (remarkAdvice.length) {
+      res.status(422).json({
+        error: 'Remarks tell someone what to do or how to fix something. State what was observed and leave the fix to the developer (Standing Rules #28). Nothing was sent to Jira.',
+        problems: remarkAdvice.map(s => `Remarks: "${s.slice(0, 120)}"`),
+      });
+      return;
+    }
+    const findingAdvice = adviceSentences(failingItems(session).join('\n'));
+    if (findingAdvice.length) {
+      warnings.push(`A finding reads like an instruction ("${findingAdvice[0].slice(0, 90)}") — findings should state what was observed, not what to fix (Standing Rules #28). Check the wording before relying on the comment.`);
+    }
     const reviseExisting = existing !== null && req.body?.reviseExisting === true;
+
+    // A post-check starts on Approved or Production QA and ends in Closed, pass
+    // or fail. Which Jira move does that depends on the status (the ids differ),
+    // so the status is read before anything is written; any other status stops
+    // the commit rather than guessing a transition.
+    let postCheckPlan: ReturnType<typeof postCheckTransitionPlan> = null;
+    if (session.phase === 'post-check' && !reviseExisting) {
+      let currentStatus = '';
+      try {
+        currentStatus = (await jira.getTicket(key)).status;
+      } catch (e) {
+        res.status(500).json({ error: `Could not read ${key}: ${getErrorMessage(e)}. Nothing was changed.` });
+        return;
+      }
+      postCheckPlan = postCheckTransitionPlan(currentStatus);
+      if (!postCheckPlan) {
+        res.status(422).json({ error: `${key} is in "${currentStatus}". A post-check runs on Approved or Production QA — check the status and ask the QA PIC. Nothing was sent to Jira.` });
+        return;
+      }
+    }
     if (existing && !reviseExisting) {
       res.status(409).json({
         duplicate: true,
@@ -1281,15 +1455,28 @@ export function registerJiraCheckerRoutes(app: Express): void {
       }
     }
 
-    // Only the pre-check flow passes through an "In Review" holding state —
-    // post-check goes straight from Production QA/Approved to Closed either
-    // way, per the Reporting Protocol (§5.3/§5.4). A revision leaves the
-    // ticket's status alone: it already moved when the comment was first posted.
+    // Pre-check passes through "In Review"; a post-check on an Approved ticket
+    // passes through "Post Release QA" (a Production QA ticket has no such move).
+    // Both end in a sign-off transition after the comment (Closed for a
+    // post-check, pass or fail — Reporting Protocol §5.3/§5.4). A revision leaves
+    // the ticket's status alone: it already moved when the comment was first posted.
+    // Normally the ticket was already moved to In Review when the pass started
+    // (the readiness gate); it is moved here only if it is still Ready For QA.
     if (session.phase === 'pre-check' && !reviseExisting) {
       try {
-        await jira.transitionTicket(key, TRANSITION_IN_REVIEW);
+        const now = (await jira.getTicket(key)).status;
+        if (now.trim().toLowerCase() === 'ready for qa') await moveTicket(jira, key, TRANSITION_IN_REVIEW);
       } catch (e) {
         warnings.push(`Could not transition to In Review: ${getErrorMessage(e)}`);
+      }
+    }
+
+    if (postCheckPlan?.start) {
+      try {
+        await moveTicket(jira, key, postCheckPlan.start);
+      } catch (e) {
+        warnings.push(`Could not move ${key} to ${postCheckPlan.startLabel ?? 'Post Release QA'}: ${getErrorMessage(e)} — it will be closed directly instead.`);
+        postCheckPlan = postCheckTransitionPlan('approved', true);
       }
     }
 
@@ -1352,7 +1539,7 @@ export function registerJiraCheckerRoutes(app: Express): void {
       // Post-check always closes the original ticket — a fail's defect is
       // meant to be tracked on a new, separately-filed ticket (not yet
       // automated here), never by reopening this one.
-      finalTransition = TRANSITION_POST_RELEASE_CLOSED;
+      finalTransition = (postCheckPlan ?? postCheckTransitionPlan('approved', true)!).close;
       finalStatusLabel = 'Closed';
       if (!success) {
         warnings.push(skipTickets
@@ -1363,18 +1550,31 @@ export function registerJiraCheckerRoutes(app: Express): void {
       finalTransition = success ? TRANSITION_APPROVED : TRANSITION_REOPENED;
       finalStatusLabel = success ? 'Approved' : 'Reopened';
       if (!success) {
-        warnings.push('Pre-check FAILED — ticket is now Reopened. Assign it to the developer (Ophir Oren by default; always ask the QA PIC first) — not yet automated.');
+        warnings.push(assignToId
+          ? 'Pre-check FAILED — ticket is now Reopened.'
+          : 'Pre-check FAILED — ticket is now Reopened. No developer was chosen to hand it to — assign it yourself (Ophir Oren by default; always ask the QA PIC first).');
       }
     }
 
     try {
-      await jira.transitionTicket(key, finalTransition);
+      await moveTicket(jira, key, finalTransition);
     } catch (e) {
       res.status(500).json({
         error: `Comment posted, but transition to ${finalStatusLabel} failed: ${getErrorMessage(e)}`,
         warnings,
       });
       return;
+    }
+
+    // A failed pre-check goes back to the developer the QA PIC chose in the
+    // popup. Nothing is assigned unless they chose someone.
+    if (session.phase === 'pre-check' && !success && assignToId) {
+      try {
+        await jira.assignTicket(key, assignToId);
+        warnings.push(`Assigned to ${assignToName || 'the chosen developer'}.`);
+      } catch (e) {
+        warnings.push(`The ticket is Reopened but could not be assigned to ${assignToName || 'the chosen developer'}: ${getErrorMessage(e)} — assign it yourself.`);
+      }
     }
 
     const filed = Object.values(session.createdTickets ?? {});
@@ -1407,7 +1607,7 @@ export function registerJiraCheckerRoutes(app: Express): void {
     }
 
     try {
-      await jira.transitionTicket(key, TRANSITION_ON_HOLD);
+      await moveTicket(jira, key, TRANSITION_ON_HOLD);
     } catch (e) {
       res.status(500).json({ error: `Comment posted, but transition to On Hold failed: ${getErrorMessage(e)}` });
       return;
