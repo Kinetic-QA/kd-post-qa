@@ -1555,10 +1555,10 @@ Because every `report.json` is kept, the page can show each check's result acros
 - [ ] `--keep-local` exists and defaults to off.
 - [ ] `Data/<BRAND>/<date>/report.json` holds every GEO's checks for that date.
 - [ ] Per-GEO `report.json` files are unchanged.
-- [ ] The cleanup job keeps the last 3 runs per brand + country regardless of age.
-- [ ] The cleanup job keeps anything within 90 days.
-- [ ] The cleanup job skips any run folder containing `.keep`.
-- [ ] The cleanup job removes media only, never `report.json` or `data.json`.
+- [x] The cleanup job keeps the last 3 runs per brand + country regardless of age.
+- [x] The cleanup job keeps anything within 90 days.
+- [x] The cleanup job skips any run folder containing `.keep`.
+- [x] The cleanup job removes media only, never `report.json` or `data.json`.
 - [ ] The page shows a pinned marker on runs that carry `.keep`.
 - [ ] The page shows a history strip per check, built from past `report.json` files.
 

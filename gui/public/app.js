@@ -3725,3 +3725,63 @@ investigateExportBtn.addEventListener('click', () => {
     getCurrent: () => current,
   };
 })();
+
+// ── OneDrive Storage (Dashboard) ───────────────────────────────────────
+// Lists runs whose screenshots and videos are past the keep rule, and the
+// "Safe to delete" button removes only those pictures and videos (the
+// results stay). The server works the list out again before deleting.
+const storageCheckBtn = document.getElementById('storage-check-btn');
+const storageResult = document.getElementById('storage-result');
+const fmtMb = b => `${(b / 1024 / 1024).toFixed(1)} MB`;
+
+async function checkStorage() {
+  storageCheckBtn.disabled = true;
+  storageResult.innerHTML = '<p class="runs-empty">Checking&hellip;</p>';
+  try {
+    const res = await fetch('/storage');
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Could not check storage.');
+    const where = data.staging ? '<p class="storage-note">STAGING: this is the staging copy\'s own test folder, not the shared OneDrive folder.</p>' : '';
+    const pinned = data.pinned.length ? `<p class="storage-note">Pinned (never deleted): ${data.pinned.map(escapeHtml).join(', ')}</p>` : '';
+    if (data.toClean.length === 0) {
+      storageResult.innerHTML = `${where}<p class="storage-note">Nothing to delete. All ${data.totalRuns} runs are within the keep rule.</p>${pinned}`;
+      return;
+    }
+    const total = data.toClean.reduce((n, r) => n + r.bytes, 0);
+    const rows = data.toClean.map(r => `<tr><td>${escapeHtml(r.brand)}</td><td>${escapeHtml(r.geo)}</td><td>${escapeHtml(r.date)}</td><td>${r.age} days</td><td>${r.files}</td><td>${fmtMb(r.bytes)}</td></tr>`).join('');
+    storageResult.innerHTML = `${where}
+      <div class="runs-table-wrap"><table class="runs-table storage-table">
+        <thead><tr><th>Brand</th><th>Country</th><th>Run date</th><th>Age</th><th>Pictures &amp; videos</th><th>Size</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>
+      <p class="storage-note">${data.toClean.length} run(s), ${fmtMb(total)} in total.</p>
+      ${pinned}
+      <button id="storage-clean-btn" class="action-btn action-btn-primary storage-btn">Safe to delete</button>`;
+    document.getElementById('storage-clean-btn').addEventListener('click', () => cleanStorage(data.toClean, total));
+  } catch (err) {
+    storageResult.innerHTML = `<p class="storage-note storage-error">${escapeHtml(err.message)}</p>`;
+  } finally {
+    storageCheckBtn.disabled = false;
+  }
+}
+
+async function cleanStorage(runs, total) {
+  if (!confirm(`Delete the screenshots and videos of ${runs.length} run(s) (${fmtMb(total)}) from OneDrive?\n\nTheir results stay and still show on the results page. This can't be undone from here (OneDrive's recycle bin keeps deleted files for a while).`)) return;
+  const btn = document.getElementById('storage-clean-btn');
+  btn.disabled = true;
+  try {
+    const res = await fetch('/storage/clean', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ keys: runs.map(r => r.key) }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Delete failed.');
+    const failed = data.failed.length ? ` ${data.failed.length} file(s) could not be deleted.` : '';
+    storageResult.innerHTML = `<p class="storage-note">Deleted ${data.files} pictures and videos from ${data.runs} run(s), freed ${fmtMb(data.bytes)}.${failed}${data.staging ? ' (STAGING test folder only.)' : ''}</p>`;
+  } catch (err) {
+    storageResult.innerHTML = `<p class="storage-note storage-error">${escapeHtml(err.message)}</p>`;
+  }
+}
+
+storageCheckBtn?.addEventListener('click', checkStorage);

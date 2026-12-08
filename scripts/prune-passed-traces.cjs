@@ -6,12 +6,16 @@
 // run folder (screenshots, recordings, results, reports) stays, so Review,
 // Triage and Earlier Runs keep working for past runs.
 //
-// Each trace exists twice on disk: in run-*/test-results/<test>/trace.zip and
-// as a copy inside the HTML report (report-*/data/<sha1 of the file>.zip).
-// Both copies are removed.
+// Each trace exists more than once on disk: in run-*/test-results/<test>/trace.zip,
+// as a copy inside the HTML report (report-*/data/<sha1 of the file>.zip), and
+// inside the brand's combined report for that date
+// (_blob-reports/<date>-merged-html-report/data/<sha1>.zip). All copies are
+// removed. A copy is only hashed when a file of exactly the same size exists,
+// so a sweep over every past day stays quick.
 //
 // Usage:
 //   node scripts/prune-passed-traces.cjs --brand MC --date 2026-11-23 [--dry-run] [--root "Test Reports"]
+//   node scripts/prune-passed-traces.cjs --all [--dry-run]   every brand, every past day (one-off sweep)
 // Also used by the GUI Upload button and upload-todays-results.cjs.
 
 const fs = require('fs');
@@ -71,7 +75,19 @@ function prunePassedTraces({ root = path.join(process.cwd(), 'Test Reports'), br
     const reportDataDirs = fs.readdirSync(dayDir, { withFileTypes: true })
       .filter(e => e.isDirectory() && /^report-\d+$/.test(e.name))
       .map(e => path.join(dayDir, e.name, 'data'))
+      .concat(path.join(brandDir, '_blob-reports', `${date}-merged-html-report`, 'data'))
       .filter(d => fs.existsSync(d));
+    // size -> report copies of that size, so only same-size files get hashed.
+    const bySize = new Map();
+    for (const d of reportDataDirs) {
+      for (const name of fs.readdirSync(d)) {
+        if (!name.endsWith('.zip')) continue;
+        const p = path.join(d, name);
+        const size = fs.statSync(p).size;
+        if (!bySize.has(size)) bySize.set(size, []);
+        bySize.get(size).push(p);
+      }
+    }
 
     for (const run of fs.readdirSync(dayDir, { withFileTypes: true })) {
       if (!run.isDirectory() || !/^run-/.test(run.name)) continue;
@@ -88,7 +104,9 @@ function prunePassedTraces({ root = path.join(process.cwd(), 'Test Reports'), br
       for (const trace of tracesToPrune(results, testResultsDir)) {
         // The HTML report's copy is named by the file's SHA-1 — find it before
         // the original is gone.
-        const copies = reportDataDirs.map(d => path.join(d, `${sha1File(trace)}.zip`)).filter(f => fs.existsSync(f));
+        const sameSize = bySize.get(fs.statSync(trace).size) ?? [];
+        const hash = sameSize.length ? sha1File(trace) : null;
+        const copies = hash ? sameSize.filter(p => path.basename(p) === `${hash}.zip` && fs.existsSync(p)) : [];
         for (const f of [trace, ...copies]) {
           runBytes += fs.statSync(f).size;
           runCount++;
@@ -104,11 +122,43 @@ function prunePassedTraces({ root = path.join(process.cwd(), 'Test Reports'), br
   return { count, bytes, log };
 }
 
-module.exports = { prunePassedTraces };
+// Every brand, every past day folder: a one-off sweep of what was recorded
+// before traces were cleared after each upload.
+function prunePassedTracesAll({ root = path.join(process.cwd(), 'Test Reports'), dryRun = false } = {}) {
+  const log = [];
+  let count = 0;
+  let bytes = 0;
+  for (const b of fs.existsSync(root) ? fs.readdirSync(root, { withFileTypes: true }) : []) {
+    if (!b.isDirectory() || b.name.startsWith('_') || b.name === 'TESTORDER') continue;
+    const dates = new Set();
+    for (const g of fs.readdirSync(path.join(root, b.name), { withFileTypes: true })) {
+      if (!g.isDirectory() || g.name.startsWith('_')) continue;
+      for (const d of fs.readdirSync(path.join(root, b.name, g.name), { withFileTypes: true })) {
+        if (d.isDirectory() && /^\d{4}-\d{2}-\d{2}$/.test(d.name)) dates.add(d.name);
+      }
+    }
+    for (const date of [...dates].sort()) {
+      const r = prunePassedTraces({ root, brand: b.name, date, dryRun });
+      count += r.count;
+      bytes += r.bytes;
+      if (r.count > 0) log.push(r.log[r.log.length - 1]);
+    }
+  }
+  log.push(`ALL: ${dryRun ? 'would free' : 'freed'} ${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB (${count} trace files of passed/skipped tests). Failed and flaky tests keep theirs.`);
+  return { count, bytes, log };
+}
+
+module.exports = { prunePassedTraces, prunePassedTracesAll };
 
 if (require.main === module) {
   const argv = process.argv.slice(2);
   const get = k => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : undefined; };
+  if (argv.includes('--all')) {
+    const dryRun = argv.includes('--dry-run') || require('../helpers/staging.cjs').isStaging();
+    const { log } = prunePassedTracesAll({ root: get('root') ? path.resolve(get('root')) : undefined, dryRun });
+    for (const line of log) console.log(line);
+    process.exit(0);
+  }
   const brand = get('brand');
   const date = get('date');
   if (!brand || !/^\d{4}-\d{2}-\d{2}$/.test(date ?? '')) {

@@ -82,9 +82,11 @@ Re-uploading the same brand, date and country replaces that country's folder
 - It does not touch git, GitHub, or `CHANGELOG.md` — that's the separate
   **Push Trigger** ("That's it for today"), covered in `CLAUDE.md`.
 - It does not upload traces.
-- It does not delete anything from this computer except passed/skipped
-  traces, and only after the upload succeeded. Review, Triage and Earlier
-  Runs keep working for past runs. Add `--keep-traces` to skip even that.
+- It only deletes from this computer after the upload succeeded: the traces
+  of passed/skipped tests (`--keep-traces` to skip), and older day folders of
+  that brand that are already in OneDrive, keeping the newest 2 days per
+  country so Review, Triage and Earlier Runs still work (`--keep-local` to
+  skip; `scripts/prune-local-runs.cjs`). Days not in OneDrive are kept.
 - It does not upload to Netlify any more.
 
 ## First-time setup on a new machine
@@ -113,3 +115,33 @@ yesterday's run):
 ```
 TEST_DATE=2026-09-09 node upload-todays-results.cjs
 ```
+
+## Clearing old screenshots and recordings (retention clean-up)
+
+The upload never deletes old runs from OneDrive. A separate clean-up does,
+following the agreed rule (PLAN.md, "Retention, agreed"). A run keeps its
+screenshots, GIFs, WebPs and recordings while **any** of these is true:
+
+- it is one of the newest 3 runs for that brand + country, however old;
+- it is 90 days old or newer;
+- its folder holds a `.keep` file (a pinned release baseline; the file's
+  first line is its label, e.g. `GC 2.1 release baseline`).
+
+Otherwise only its pictures and videos are deleted. `report.json`,
+`data.json`, `.keep` and any other file are never touched, so every past run
+can still be read on the page. Folders that are not `Data/<BRAND>/<date>/<GEO>/`
+(like the old `_combined-...` folder) are left alone.
+
+The same clean-up is on the GUI Dashboard: **OneDrive Storage** → "Check
+OneDrive storage" lists the runs, "Safe to delete" removes their media after
+a confirmation.
+
+```
+npm run retention-cleanup              # dry run: lists what would go, deletes nothing
+npm run retention-cleanup -- --apply   # really delete
+```
+
+Options: `--dir <Data folder>`, `--today YYYY-MM-DD`, `--keep-last 3`,
+`--keep-days 90`. It is safe to run repeatedly. The **staging** copy uses its
+own temp folder and refuses `--apply` on any folder outside the system temp
+folder; a dry run against the real folder is allowed.

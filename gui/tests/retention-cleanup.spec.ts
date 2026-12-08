@@ -1,0 +1,92 @@
+/**
+ * Unit tests for the OneDrive retention clean-up (PLAN.md "Retention, agreed").
+ * Builds a fake Data/ folder in the temp folder — never touches OneDrive.
+ * Run with: npx playwright test -c gui/tests/playwright.config.ts retention-cleanup
+ */
+import { test, expect } from '@playwright/test';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { planRetention, applyRetention } = require('../../scripts/retention-cleanup.cjs');
+
+type Run = { brand: string; date: string; geo: string; keepReasons: string[]; media: { path: string }[] };
+
+function makeRun(root: string, brand: string, date: string, geo: string, extra: Record<string, string> = {}): string {
+  const dir = path.join(root, brand, date, geo);
+  fs.mkdirSync(path.join(dir, 'sub'), { recursive: true });
+  const files: Record<string, string> = {
+    'report.json': '{}', 'a.png': 'x', 'a.gif': 'x', 'a.webp': 'x', 'a.webm': 'x', 'notes.txt': 'x', 'sub/b.png': 'x', ...extra,
+  };
+  for (const [name, body] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), body);
+  return dir;
+}
+
+test.describe('retention clean-up', () => {
+  let root: string;
+  test.beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'retention-test-'));
+    fs.writeFileSync(path.join(root, 'data.json'), '{}');
+    fs.mkdirSync(path.join(root, 'SC', '2026-01-01'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'SC', '2026-01-01', 'report.json'), '{}'); // day-level combined report
+  });
+  test.afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  const find = (runs: Run[], brand: string, geo: string, date: string) =>
+    runs.find(r => r.brand === brand && r.geo === geo && r.date === date)!;
+
+  test('keeps the newest 3 per brand + country even when old; sweeps older ones', () => {
+    for (const d of ['2026-01-01', '2026-02-01', '2026-03-01', '2026-04-01', '2026-05-01']) makeRun(root, 'SC', d, 'UK');
+    const { runs } = planRetention(root, { today: '2026-12-08' });
+    expect(find(runs, 'SC', 'UK', '2026-05-01').keepReasons[0]).toContain('newest 1');
+    expect(find(runs, 'SC', 'UK', '2026-03-01').keepReasons[0]).toContain('newest 3');
+    expect(find(runs, 'SC', 'UK', '2026-02-01').keepReasons).toEqual([]);
+    expect(find(runs, 'SC', 'UK', '2026-01-01').media).toHaveLength(5); // png, gif, webp, webm + sub/b.png
+  });
+
+  test('counts each country separately', () => {
+    for (const d of ['2026-01-01', '2026-02-01', '2026-03-01', '2026-04-01']) makeRun(root, 'SC', d, 'UK');
+    makeRun(root, 'SC', '2026-01-01', 'ES');
+    const { runs } = planRetention(root, { today: '2026-12-08' });
+    expect(find(runs, 'SC', 'ES', '2026-01-01').keepReasons[0]).toContain('newest 1 of 1');
+    expect(find(runs, 'SC', 'UK', '2026-01-01').keepReasons).toEqual([]);
+  });
+
+  test('keeps anything 90 days old or newer; 91 days is swept', () => {
+    for (const d of ['2026-12-01', '2026-11-30', '2026-11-29', '2026-09-09', '2026-09-08']) makeRun(root, 'MC', d, 'ES');
+    const { runs } = planRetention(root, { today: '2026-12-08' });
+    expect(find(runs, 'MC', 'ES', '2026-09-09').keepReasons).toEqual(['90 days old']);
+    expect(find(runs, 'MC', 'ES', '2026-09-08').keepReasons).toEqual([]);
+  });
+
+  test('a .keep pin protects a run whatever its age, and shows its label', () => {
+    for (const d of ['2026-01-01', '2026-02-01', '2026-03-01', '2026-04-01']) makeRun(root, 'GC', d, 'UK');
+    fs.writeFileSync(path.join(root, 'GC', '2026-01-01', 'UK', '.keep'), 'GC 2.1 release baseline\n');
+    const { runs } = planRetention(root, { today: '2026-12-08' });
+    expect(find(runs, 'GC', 'UK', '2026-01-01').keepReasons).toEqual(['pinned: GC 2.1 release baseline']);
+    expect(find(runs, 'GC', 'UK', '2026-01-01').media).toEqual([]);
+  });
+
+  test('applying deletes media only; report.json, data.json, .keep and other files stay', () => {
+    for (const d of ['2026-01-01', '2026-02-01', '2026-03-01', '2026-04-01']) makeRun(root, 'SC', d, 'UK');
+    const plan = planRetention(root, { today: '2026-12-08' });
+    const done = applyRetention(plan);
+    expect(done.files).toBe(5);
+    const swept = path.join(root, 'SC', '2026-01-01', 'UK');
+    expect(fs.readdirSync(swept).sort()).toEqual(['notes.txt', 'report.json', 'sub']);
+    expect(fs.readdirSync(path.join(swept, 'sub'))).toEqual([]);
+    expect(fs.existsSync(path.join(root, 'data.json'))).toBe(true);
+    expect(fs.existsSync(path.join(root, 'SC', '2026-01-01', 'report.json'))).toBe(true);
+    expect(fs.readdirSync(path.join(root, 'SC', '2026-04-01', 'UK'))).toContain('a.webm');
+    // Safe to run again: nothing left to remove.
+    expect(applyRetention(planRetention(root, { today: '2026-12-08' })).files).toBe(0);
+  });
+
+  test('ignores folders that are not brand/date/country, like old _combined folders', () => {
+    makeRun(root, 'PC', '2026-01-01', '_combined-UK-ES');
+    fs.mkdirSync(path.join(root, 'PC', 'not-a-date'), { recursive: true });
+    const { runs, ignored } = planRetention(root, { today: '2026-12-08' });
+    expect(runs.filter((r: Run) => r.brand === 'PC')).toEqual([]);
+    expect(ignored).toEqual(expect.arrayContaining(['PC/2026-01-01/_combined-UK-ES', 'PC/not-a-date']));
+  });
+});
