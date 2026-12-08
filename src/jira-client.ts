@@ -12,6 +12,12 @@ const { isStaging, jiraWritesAllowedInStaging, stagingBlockMessage } = require('
   jiraWritesAllowedInStaging: () => boolean;
   stagingBlockMessage: (action: string, hint?: string) => string;
 };
+// Why a Jira write would be refused right now (staging), or null when writes are
+// allowed — lets a caller say so plainly instead of treating it as a failure.
+export function jiraWriteBlockedReason(): string | null {
+  return isStaging() && !jiraWritesAllowedInStaging() ? stagingBlockMessage('change a ticket status in Jira') : null;
+}
+
 function assertJiraWritable(action: string): void {
   if (isStaging() && !jiraWritesAllowedInStaging()) {
     throw new Error(stagingBlockMessage(`${action} in Jira`, 'To test a Jira write on purpose, restart staging with --allow-jira-writes and use a throwaway ticket.'));

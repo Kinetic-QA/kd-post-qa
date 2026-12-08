@@ -185,6 +185,7 @@
       if (!d.answer || d.unresolved) return;
       var by = who || 'The QA PIC';
       if (d.id === 'platform-unchecked') out.push(by + ' recorded for the platform check: ' + d.answer + '.');
+      else if (d.id === 'market-not-recorded' && d.notCheckedRemark && /^do not check/i.test(String(d.answer))) out.push(d.notCheckedRemark);
       else if (d.id === 'market-not-recorded') out.push(by + ' recorded for the market that is not on the recorded list: ' + d.answer + '.');
       else if (d.id === 'destination-conflict') out.push('The description and the latest comment gave different links; ' + by + ' confirmed this check: ' + d.answer + '.');
       else out.push(by + ' confirmed for this check: ' + d.answer + '.');
@@ -196,7 +197,78 @@
     return (runs || []).slice().sort(function (a, b) { return String(b.startedAt).localeCompare(String(a.startedAt)); });
   }
 
+  // ── The preparatory checks panel ────────────────────────────────────────────
+  // The rows shown the moment a check starts, in the order they happen. Each row
+  // is waiting, checking, passed, confirm (needs a person) or problem.
+  var PROGRESS_ROWS = [
+    ['load', 'Load ticket details'],
+    ['standards', 'Read Confluence standards'],
+    ['scope', 'Check brand, GEO and scope'],
+    ['refs', 'Check target URL and references'],
+    ['vpn', 'Confirm VPN / GEO location'],
+    ['status', 'Confirm ticket status'],
+    ['questions', 'Check for open questions'],
+    ['run', 'Run the automated check'],
+  ];
+
+  function progressRows() {
+    return PROGRESS_ROWS.map(function (r) { return { id: r[0], name: r[1], state: 'waiting', detail: 'Not started yet.' }; });
+  }
+
+  // Worst level wins: any fail is a problem, any warning needs confirmation.
+  function worstOf(items, okDetail) {
+    var bad = items.filter(function (i) { return i.level === 'fail'; })[0];
+    var warn = items.filter(function (i) { return i.level === 'warn'; })[0];
+    if (bad) return { state: 'problem', detail: bad.label + ': ' + bad.detail };
+    if (warn) return { state: 'confirm', detail: warn.label + ': ' + warn.detail };
+    return { state: 'passed', detail: okDetail };
+  }
+
+  // The "brand, GEO and scope" and "target URL and references" rows, read from the
+  // readiness checklist the server already built for the ticket.
+  function scopeRefsRows(ticket) {
+    var items = (ticket && ticket.readiness) || [];
+    var pick = function (re) { return items.filter(function (i) { return re.test(i.label); }); };
+    var scopeItems = pick(/^(Jira description exists|No unresolved|Brand identified|GEO identified|Ice36 market)/);
+    var pages = (ticket && ticket.scopePages) || [];
+    if (!pages.length) scopeItems.push({ label: 'Scope', level: 'warn', detail: 'No page or section was named — confirm what should be checked.' });
+    var refItems = pick(/(URL available|^Reference available)/);
+    return {
+      scope: worstOf(scopeItems, 'Brand, GEO and scope are specified.'),
+      refs: worstOf(refItems, 'Target URL and reference are provided.'),
+    };
+  }
+
+  // The words around the rows: what is being done now, the counts, the footer.
+  function progressSummary(rows, opts) {
+    opts = opts || {};
+    var n = { passed: 0, confirm: 0, problem: 0 };
+    rows.forEach(function (r) { if (n[r.state] != null) n[r.state]++; });
+    var processed = n.passed + n.confirm + n.problem;
+    var parts = [];
+    if (n.passed) parts.push(n.passed + ' passed');
+    if (n.confirm) parts.push(n.confirm + (n.confirm === 1 ? ' needs confirmation' : ' need confirmation'));
+    if (n.problem) parts.push(n.problem + (n.problem === 1 ? ' problem' : ' problems'));
+    var checking = rows.filter(function (r) { return r.state === 'checking'; })[0];
+    var finished = Boolean(opts.done);
+    return {
+      processed: processed,
+      total: rows.length,
+      percent: rows.length ? Math.round(processed / rows.length * 100) : 0,
+      count: processed + ' of ' + rows.length + ' checks processed' + (parts.length ? ' · ' + parts.join(' · ') : ''),
+      current: finished
+        ? (n.problem ? 'Done — preparatory checks finished with problems' : n.confirm ? 'Done — preparatory checks finished, confirmation needed' : 'Done — preparatory checks finished')
+        : (opts.text || (checking ? checking.detail : 'Starting…')),
+      footer: finished ? parts.join(' · ') + (parts.length ? ' · ' : '') + 'comment not posted' : 'Initial check in progress · posting paused',
+      needsDecision: finished && n.confirm + n.problem > 0,
+    };
+  }
+
   return {
+    PROGRESS_ROWS: PROGRESS_ROWS,
+    progressRows: progressRows,
+    scopeRefsRows: scopeRefsRows,
+    progressSummary: progressSummary,
     STATUS_LABEL: STATUS_LABEL,
     extractKey: extractKey,
     summarizeFindings: summarizeFindings,

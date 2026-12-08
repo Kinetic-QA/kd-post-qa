@@ -171,6 +171,16 @@ export function buildReadiness(i: ReadinessInput): ReadinessItem[] {
     ? { label: 'GEO identified', level: 'ok', detail: i.geo }
     : { label: 'GEO identified', level: 'fail', detail: 'No GEO could be determined from the ticket.' });
 
+  // Standing Rules #31: qa.ice36.com opens on the last market visited, so the
+  // market has to be switched from the sidebar and confirmed before any check.
+  if (i.brand === 'I36') {
+    items.push({
+      label: 'Ice36 market confirmed',
+      level: 'warn',
+      detail: 'Ice36 remembers the last market visited and redirects there (for example /en-IE/). Switch the market from the sidebar menu and confirm the URL and market before checking anything.',
+    });
+  }
+
   const envWord = i.phase === 'post-check' ? 'Live' : 'QA';
   items.push(i.envUrl
     ? { label: `${envWord} URL available`, level: 'ok', detail: i.envUrl }
@@ -187,14 +197,174 @@ export function buildReadiness(i: ReadinessInput): ReadinessItem[] {
   return items;
 }
 
+// ── Post-check status moves ──────────────────────────────────────────────────
+
+// Jira transition ids, read live from all 13 QA projects on 2026-12-07 (one
+// shared workflow). Each id only exists from the status named beside it, so the
+// right one is picked from the ticket's status, never one fixed id for all.
+export const POST_CHECK_TRANSITION_IDS = {
+  approvedToPostReleaseQa: process.env.JIRA_TRANSITION_POST_RELEASE_QA ?? '181',     // Approved → Post Release QA
+  postReleaseQaToClosed: process.env.JIRA_TRANSITION_POST_RELEASE_CLOSED ?? '191',   // Post Release QA → Closed
+  approvedToClosed: process.env.JIRA_TRANSITION_RELEASED ?? '111',                   // Approved → Closed (Released on production)
+  productionQaToClosed: process.env.JIRA_TRANSITION_PRODUCTION_QA_CLOSE ?? '121',    // Production QA → Closed ("Approved by QA")
+};
+
+export interface PostCheckTransitionPlan {
+  start: string | null;   // moved at the start of the pass; null when the ticket has no such move
+  close: string;          // moved at the end, pass or fail
+  startLabel?: string;
+}
+
+// The standard (QA PIC, 2026-12-07): a post-check starts on Approved or
+// Production QA. On Approved the ticket is moved to Post Release QA while the
+// check is done, like Ready For QA → In Review for a pre-check. When the check
+// is done the ticket goes to Closed, whether it passed or failed. Production QA
+// has no Post Release QA move, so it is only closed. null = any other status:
+// the caller stops and asks instead of guessing a transition.
+export function postCheckTransitionPlan(status: string, startFailed = false): PostCheckTransitionPlan | null {
+  const t = POST_CHECK_TRANSITION_IDS;
+  switch (status.trim().toLowerCase()) {
+    case 'approved':
+      return startFailed
+        ? { start: null, close: t.approvedToClosed }
+        : { start: t.approvedToPostReleaseQa, startLabel: 'Post Release QA', close: t.postReleaseQaToClosed };
+    case 'post release qa':
+      return { start: null, close: t.postReleaseQaToClosed };
+    case 'production qa':
+      return { start: null, close: t.productionQaToClosed };
+    default:
+      return null;
+  }
+}
+
+// ── VPN / GEO check ──────────────────────────────────────────────────────────
+
+// Where the machine's traffic appears to come from (ipinfo.io, the same service the
+// team already uses to confirm a VPN by hand).
+export interface IpLocation { country: string; region: string; city: string }
+
+export interface VpnVerdict {
+  status: 'confirmed' | 'needs-confirmation' | 'mismatch';
+  message: string;
+  expected: string;   // plain place name, or '' when the GEO has no single country
+  detected: string;   // plain place name, or '' when the lookup failed
+}
+
+// GEO codes that are not their own country code, or that name a region of one.
+const GEO_COUNTRY: Record<string, { country: string; region?: string }> = {
+  UK: { country: 'GB' }, GB: { country: 'GB' },
+  AB: { country: 'CA', region: 'Alberta' },
+  ON: { country: 'CA', region: 'Ontario' },
+};
+// Codes that are brand sites or groupings, not one country.
+const NO_SINGLE_COUNTRY = new Set(['COM', 'ROW', 'EU', 'INT', 'ALL', 'GLOBAL']);
+
+function placeName(country: string): string {
+  try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(country) ?? country; } catch { return country; }
+}
+const describePlace = (l: IpLocation): string =>
+  [l.city, l.region, placeName(l.country)].filter((v, i, a) => v && a.indexOf(v) === i).join(', ');
+
+// Compares the GEO on the ticket with where the traffic appears to come from. It can
+// only say "looks right" or "looks wrong"; where it cannot tell (the lookup failed,
+// the GEO has no single country, or the country is right but the region is not)
+// the person is asked to confirm by hand.
+export function vpnVerdict(geo: string, found: IpLocation | null): VpnVerdict {
+  const g = String(geo ?? '').trim().toUpperCase();
+  const expectedRule = !g || NO_SINGLE_COUNTRY.has(g) ? null : GEO_COUNTRY[g] ?? (/^[A-Z]{2}$/.test(g) ? { country: g } : null);
+  const expected = expectedRule ? (expectedRule.region ? `${expectedRule.region}, ${placeName(expectedRule.country)}` : placeName(expectedRule.country)) : '';
+  const detected = found ? describePlace(found) : '';
+  if (!found || !found.country) {
+    return { status: 'needs-confirmation', expected, detected: '', message: 'Could not look up where your connection appears to be. Confirm the VPN by hand.' };
+  }
+  if (!expectedRule) {
+    return { status: 'needs-confirmation', expected: '', detected, message: `${g || 'This GEO'} is not a single country, so it cannot be checked automatically. Your connection appears to be in ${detected}. Confirm it is the right one.` };
+  }
+  if (found.country.toUpperCase() !== expectedRule.country) {
+    return { status: 'mismatch', expected, detected, message: `Your connection appears to be in ${detected}, but ${g} needs ${expected}. Switch the VPN, then check again.` };
+  }
+  if (expectedRule.region && !found.region.toLowerCase().includes(expectedRule.region.toLowerCase())) {
+    return { status: 'needs-confirmation', expected, detected, message: `The country matches, but your connection appears to be in ${detected} and ${g} is ${expected}. Confirm this is acceptable or switch the VPN.` };
+  }
+  return { status: 'confirmed', expected, detected, message: `Your connection appears to be in ${detected}, which matches ${g}.` };
+}
+
+// ── Starting the QA: the readiness gate and the move that follows it ─────────
+
+// QA Test Intake Workflow §4.2 (draft) and the post-check standard stated by the
+// QA PIC on 2026-12-07. Once the QA PIC has confirmed the VPN/GEO, the viewport
+// and the assets, the ticket's status decides what happens as the pass starts:
+//   pre-check / re-test:  Ready For QA -> In Review, automatically (no extra prompt).
+//   post-check:           Approved -> Post Release QA. Production QA (a post-check
+//                         or a live re-test) has no move at the start.
+//   already moved:        In Review / Post Release QA is a resumed pass: no move.
+//   any other status:     nothing is moved; the QA PIC is told the status and asked.
+export type StartQaPlan =
+  | { action: 'move'; transitionId: string; from: string; to: string; message: string }
+  | { action: 'none'; message: string }
+  | { action: 'ask'; message: string };
+
+export function startQaPlan(status: string, phase: 'pre-check' | 'post-check'): StartQaPlan {
+  const s = status.trim().toLowerCase();
+  if (phase === 'pre-check') {
+    if (s === 'ready for qa') {
+      return { action: 'move', transitionId: process.env.JIRA_TRANSITION_IN_REVIEW ?? '71', from: 'Ready For QA', to: 'In Review', message: 'The ticket will be moved from Ready For QA to In Review as the pre-check starts.' };
+    }
+    if (s === 'in review') return { action: 'none', message: 'The ticket is already In Review (a resumed pass) — it will not be moved.' };
+    return { action: 'ask', message: `The ticket is in "${status}", not Ready For QA. Nothing will be moved — check the status and ask the QA PIC how to proceed.` };
+  }
+  if (s === 'approved') {
+    return { action: 'move', transitionId: POST_CHECK_TRANSITION_IDS.approvedToPostReleaseQa, from: 'Approved', to: 'Post Release QA', message: 'The ticket will be moved from Approved to Post Release QA as the post-check starts.' };
+  }
+  if (s === 'post release qa') return { action: 'none', message: 'The ticket is already in Post Release QA (a resumed pass) — it will not be moved.' };
+  if (s === 'production qa') return { action: 'none', message: 'The ticket is in Production QA — there is no move at the start; it is closed when the post-check is done.' };
+  return { action: 'ask', message: `The ticket is in "${status}". A post-check starts on Approved or Production QA. Nothing will be moved — check the status and ask the QA PIC how to proceed.` };
+}
+
+// ── Looking a status move up before sending it ───────────────────────────────
+
+// What each default id is called in Jira's workflow (read live 2026-12-07). Before
+// a move is sent, the ticket's own list of moves is read and the move is found by
+// this name, so a workflow change can't send the wrong move. An id set through an
+// environment variable that isn't listed here is sent as given.
+export const TRANSITION_NAMES: Record<string, string> = {
+  '71': 'Start QA',
+  '101': 'Approved by QA',
+  '81': 'QA Rejected',
+  '11': 'On Hold',
+  '181': 'Post Release QA',
+  '191': 'Closed',
+  '111': 'Released on production',
+  '121': 'Approved by QA',
+};
+
+// The id to send for `wantedId` given the moves Jira offers this ticket now.
+// The wanted id is used only when it still carries the expected name; if the id
+// moved, the single move with the expected name is used; otherwise nothing is
+// sent and the error says what Jira does offer.
+export function resolveTransition(
+  available: Array<{ id: string; name: string }>,
+  wantedId: string,
+): { id: string } | { error: string } {
+  const name = TRANSITION_NAMES[wantedId];
+  if (!name) return { id: wantedId };
+  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  const byName = available.filter(t => same(t.name, name));
+  if (byName.some(t => t.id === wantedId)) return { id: wantedId };
+  if (byName.length === 1) return { id: byName[0].id };
+  const offered = available.length ? available.map(t => `"${t.name}"`).join(', ') : 'no moves';
+  return { error: `Jira does not offer a single "${name}" move on this ticket right now (it offers ${offered}).` };
+}
+
 // ── Passed tests of the run that just finished ───────────────────────────────
 
 // Titles of the tests that passed in the newest results.json written since
 // `sinceMs` under Test Reports/<brand>/<geo>/ — for a FAIL comment's
 // Documentation section, so passed tests are still recorded (Standing Rules
 // #6/#12). Empty when the results file can't be found or read.
-export function passedTestTitles(brand: string | undefined, geo: string | undefined, sinceMs: number): string[] {
-  if (!brand || !geo) return [];
+// The newest results.json written since `sinceMs` under Test Reports/<brand>/<geo>/,
+// or null when there is none (or the folder can't be read).
+function newestResultsFile(brand: string, geo: string, sinceMs: number): string | null {
   const base = path.join(process.cwd(), 'Test Reports', brand, geo);
   let newest: { file: string; mtime: number } | undefined;
   try {
@@ -209,7 +379,141 @@ export function passedTestTitles(brand: string | undefined, geo: string | undefi
         if (mtime >= sinceMs - 2_000 && (!newest || mtime > newest.mtime)) newest = { file, mtime };
       }
     }
-    if (!newest) return [];
+  } catch {
+    return null;
+  }
+  return newest?.file ?? null;
+}
+
+// Which platforms the run really covered, from the Playwright project names in
+// its results ("<geo>" is the desktop project, "<geo>-mobile" the mobile one).
+// The mobile project only exists when TEST_MOBILE=true was set for the run, so
+// this is what to report — never an assumption. null when the results can't be
+// read, so the caller can say it does not know.
+export function platformOfProject(name: string): 'desktop' | 'mobile' {
+  return /-mobile$/i.test(name.trim()) ? 'mobile' : 'desktop';
+}
+
+export function platformsFromProjectNames(names: string[]): Array<'desktop' | 'mobile'> {
+  const found = new Set<'desktop' | 'mobile'>(names.map(platformOfProject));
+  return (['desktop', 'mobile'] as const).filter(p => found.has(p));
+}
+
+// ── One settled attempt per platform ─────────────────────────────────────────
+
+// The config retries a failing test once, so a run holds an attempt and its
+// retry for each platform. The comment should carry the settled (last) attempt of
+// each test per platform, with its errors and screenshots labelled by platform —
+// not the same failures four times over with no way to tell mobile from desktop.
+export interface RunAttempt {
+  title: string;
+  project: string;
+  platform: 'desktop' | 'mobile';
+  retry: number;
+  errors: string[];
+  screenshotPaths: string[];
+}
+
+export interface RefinedRun {
+  errors: string[];
+  screenshots: Array<{ path: string; platform: 'Desktop' | 'Mobile' }>;
+}
+
+const platformName = (p: 'desktop' | 'mobile'): 'Desktop' | 'Mobile' => (p === 'mobile' ? 'Mobile' : 'Desktop');
+
+// The highest retry of each test within each project; desktop before mobile.
+export function finalAttempts(attempts: RunAttempt[]): RunAttempt[] {
+  const best = new Map<string, RunAttempt>();
+  for (const a of attempts) {
+    const k = a.project + '|' + a.title;
+    const cur = best.get(k);
+    if (!cur || a.retry > cur.retry) best.set(k, a);
+  }
+  const all = [...best.values()];
+  return [...all.filter(a => a.platform === 'desktop'), ...all.filter(a => a.platform === 'mobile')];
+}
+
+// Errors: the settled attempts only, repeats within a platform dropped, and each
+// line tagged "[Desktop]" / "[Mobile]" — but only when both platforms ran, so a
+// desktop-only comment reads exactly as before.
+export function refineAttempts(attempts: RunAttempt[]): RefinedRun {
+  const finals = finalAttempts(attempts);
+  const tag = new Set(finals.map(a => a.platform)).size > 1;
+  const errors: string[] = [];
+  const screenshots: RefinedRun['screenshots'] = [];
+  for (const a of finals) {
+    for (const e of a.errors) {
+      const line = tag ? '[' + platformName(a.platform) + '] ' + e : e;
+      if (!errors.includes(line)) errors.push(line);
+    }
+    for (const p of a.screenshotPaths) {
+      if (!screenshots.some(s => s.path === p)) screenshots.push({ path: p, platform: platformName(a.platform) });
+    }
+  }
+  return { errors, screenshots };
+}
+
+// Every attempt in the newest results.json written since `sinceMs`, or null when
+// the results can't be read. Error text is shaped the way the test runner shapes it.
+export function readRunAttempts(brand: string | undefined, geo: string | undefined, sinceMs: number): RunAttempt[] | null {
+  if (!brand || !geo) return null;
+  const file = newestResultsFile(brand, geo, sinceMs);
+  if (!file) return null;
+  try {
+    const out: RunAttempt[] = [];
+    const walk = (suites: any[]) => {
+      for (const suite of suites || []) {
+        for (const spec of suite.specs || []) {
+          for (const t of spec.tests || []) {
+            const project = String(t.projectName ?? '');
+            for (const r of t.results || []) {
+              const errors: string[] = [];
+              for (const err of r.errors || []) {
+                const msg = String(err.message ?? err.value ?? '').replace(/\x1B\[[0-9;]*m/g, '').replace(/\n/g, ' ').substring(0, 400);
+                if (msg) errors.push(msg);
+              }
+              const screenshotPaths: string[] = [];
+              for (const att of r.attachments || []) {
+                if (String(att.contentType ?? '').startsWith('image/') && att.path && fs.existsSync(att.path)) screenshotPaths.push(att.path);
+              }
+              out.push({ title: String(spec.title ?? ''), project, platform: platformOfProject(project), retry: Number(r.retry ?? 0), errors, screenshotPaths });
+            }
+          }
+        }
+        walk(suite.suites);
+      }
+    };
+    walk(JSON.parse(fs.readFileSync(file, 'utf-8')).suites);
+    return out.length ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+export function platformsActuallyRun(brand: string | undefined, geo: string | undefined, sinceMs: number): Array<'desktop' | 'mobile'> | null {
+  if (!brand || !geo) return null;
+  const file = newestResultsFile(brand, geo, sinceMs);
+  if (!file) return null;
+  try {
+    const names: string[] = [];
+    const walk = (suites: any[]) => {
+      for (const suite of suites || []) {
+        for (const spec of suite.specs || []) for (const t of spec.tests || []) if (t.projectName) names.push(String(t.projectName));
+        walk(suite.suites);
+      }
+    };
+    walk(JSON.parse(fs.readFileSync(file, 'utf-8')).suites);
+    return names.length ? platformsFromProjectNames(names) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function passedTestTitles(brand: string | undefined, geo: string | undefined, sinceMs: number): string[] {
+  if (!brand || !geo) return [];
+  try {
+    const newestFile = newestResultsFile(brand, geo, sinceMs);
+    if (!newestFile) return [];
     const titles: string[] = [];
     const walk = (suites: any[]) => {
       for (const suite of suites || []) {
@@ -220,7 +524,7 @@ export function passedTestTitles(brand: string | undefined, geo: string | undefi
         walk(suite.suites);
       }
     };
-    walk(JSON.parse(fs.readFileSync(newest.file, 'utf-8')).suites);
+    walk(JSON.parse(fs.readFileSync(newestFile, 'utf-8')).suites);
     return titles;
   } catch {
     return [];

@@ -28,6 +28,7 @@
     recent: [],
     session: {},          // key -> title, for tickets loaded during this visit
     selectedKey: null,
+    prog: null,           // the preparatory checks panel: { key, phase, rows, done }
     ticketData: null,     // the live /jira/ticket answer for the selected ticket
     run: null,            // the run being shown
     runs: [],             // stored runs for the selected ticket, newest first
@@ -105,7 +106,7 @@
       const s = savedFor(e.key);
       listEl.append(h('button', {
         type: 'button', class: 'jr-ticket', 'aria-pressed': String(e.key === state.selectedKey),
-        onclick: () => (state.busy ? null : startReview(e.key)),
+        onclick: () => (state.busy ? null : loadReview(e.key)),
       }, h('span', { class: 'jr-key', text: e.key }), h('span', { class: 'jr-title', text: e.title || '' }),
       h('span', { class: 'jr-meta', text: s ? s.summary : 'Not checked yet' })));
     }
@@ -222,11 +223,20 @@
   function renderDetail() {
     detailEl.textContent = '';
     if (state.busy && !state.run) {
-      detailEl.append(h('div', { class: 'jr-progress', role: 'status', text: state.progress || 'Working…' }));
+      detailEl.append(state.prog ? progressPanel() : h('div', { class: 'jr-progress', role: 'status', text: state.progress || 'Working…' }));
       return;
     }
     if (state.loadError) { detailEl.append(h('p', { class: 'jr-error', role: 'alert', text: state.loadError })); return; }
     const run = state.run;
+    if (!run && state.ticketData) {
+      const td = state.ticketData;
+      detailEl.append(
+        h('div', { class: 'jr-detailtop' },
+          h('div', {}, h('span', { class: 'jr-key', text: td.key }), h('h3', { text: td.summary || '' }), h('span', { class: 'jr-meta', text: td.status || '' })),
+          h('div', { class: 'jr-actions' }, h('button', { type: 'button', class: 'jr-primary', disabled: state.busy, onclick: () => startReview(td.key), text: 'Run checker' }))),
+        h('p', { text: 'The ticket is loaded. Press “Run checker” to run the preparatory checks, then the automated check.' }));
+      return;
+    }
     if (!run) {
       detailEl.append(h('p', { text: 'Select a ticket, load one by key, or open a recent check.' }));
       return;
@@ -243,11 +253,12 @@
           sel.addEventListener('change', () => viewRun(sel.value));
           return sel;
         })() : null,
-        h('button', { type: 'button', class: 'jr-primary', disabled: state.busy, onclick: () => startReview(run.key), text: 'Recheck ticket' })));
+        h('button', { type: 'button', class: 'jr-primary', disabled: state.busy, onclick: () => startReview(run.key, { reload: true }), text: 'Recheck ticket' })));
     detailEl.append(top);
     detailEl.append(h('div', { class: 'jr-summary' }, h('span', { class: 'jr-pill', text: phase }), h('span', { class: 'jr-pill', text: run.summary }),
       h('span', { class: 'jr-pill', text: `Review run ${fmt(run.startedAt)}` })));
-    if (state.busy) detailEl.append(h('div', { class: 'jr-progress', role: 'status', text: state.progress || 'Working…' }));
+    if (state.prog && state.prog.key === run.key) detailEl.append(progressPanel());
+    else if (state.busy) detailEl.append(h('div', { class: 'jr-progress', role: 'status', text: state.progress || 'Working…' }));
     detailEl.append(workflowStrip(run));
     detailEl.append(h('h3', { text: 'Check results' }));
     if (run.findings.length === 0) detailEl.append(h('p', { text: 'No findings yet.' }));
@@ -290,29 +301,43 @@
   // ── review flow ────────────────────────────────────────────────────────────
   function showProgress(text) { state.progress = text; if (state.busy) renderDetail(); }
 
-  async function startReview(rawKey) {
+  // ── The preparatory checks panel: what is being checked, and how each row came out ──
+  function setRow(id, st, detail) {
+    const r = state.prog && state.prog.rows.find(x => x.id === id);
+    if (!r) return;
+    r.state = st;
+    if (detail != null) r.detail = detail;
+    if (state.busy) renderDetail();
+  }
+  const ROW_SYMBOL = { passed: '✓', confirm: '?', problem: '!', checking: '…', waiting: '○' };
+  const ROW_PILL = { passed: 'Passed', confirm: 'Needs confirmation', problem: 'Problem', checking: 'Checking…', waiting: 'Waiting' };
+  function progressPanel() {
+    const p = state.prog;
+    const sum = L.progressSummary(p.rows, { done: p.done, text: state.progress });
+    const bar = h('div', { class: 'jp-bar' });
+    bar.style.width = sum.percent + '%';
+    return h('section', { class: 'jp-window', 'aria-label': 'Check progress' },
+      h('div', { class: 'jp-head' }, h('div', { class: 'jp-eyebrow', text: 'JIRA CHECKER · ' + p.key }), h('h3', { text: 'Preparatory checks' })),
+      h('div', { class: 'jp-status', role: 'status' },
+        h('strong', { text: sum.current }), h('small', { text: sum.count }),
+        h('div', { class: 'jp-track', role: 'progressbar', 'aria-label': 'Checks processed', 'aria-valuemin': '0', 'aria-valuemax': String(sum.total), 'aria-valuenow': String(sum.processed) }, bar)),
+      h('ul', { class: 'jp-list', 'aria-label': 'Check activity' }, p.rows.map(r => h('li', { class: 'jp-row jp-' + r.state },
+        h('span', { class: 'jp-sym', 'aria-hidden': 'true', text: ROW_SYMBOL[r.state] }),
+        h('div', {}, h('div', { class: 'jp-name', text: r.name }), h('div', { class: 'jp-detail', text: r.detail })),
+        h('span', { class: 'jp-pill', text: ROW_PILL[r.state] })))),
+      sum.needsDecision ? h('div', { class: 'jp-decision' }, h('strong', { text: 'Decision needed' }), h('p', { text: 'Read the rows marked above, and answer any questions below, before posting anything.' })) : null,
+      h('div', { class: 'jp-foot' }, h('span', { text: sum.footer })));
+  }
+
+  // "Load ticket" only loads and shows the ticket. The preparatory checks and the
+  // automated check start when the person presses "Run checker" (or "Recheck ticket").
+  async function loadReview(rawKey) {
     const key = String(rawKey).toUpperCase();
-    state.busy = true; state.saved = false; state.run = null; state.loadError = ''; state.ticketData = null;
+    state.busy = true; state.saved = false; state.run = null; state.loadError = ''; state.ticketData = null; state.prog = null;
     state.selectedKey = key; searchError.textContent = ''; say('');
     loadBtn.disabled = true; queueBtn.disabled = true;
-    showProgress('Re-reading the Confluence QA standards…'); render();
+    showProgress(`Loading ${key} from Jira…`); render();
     try {
-      // 1. Standards are re-read at the start of every run, never taken from a cache.
-      let standards = [];
-      try {
-        const s = await api('/jira/review/standards', { method: 'POST' });
-        standards = s.pages.filter(p => p.version != null).map(p => ({ title: p.title, version: p.version }));
-        const flags = [...(s.drift || []), ...(s.warning ? [s.warning] : [])];
-        standardsEl.hidden = false;
-        standardsEl.className = `jr-note${flags.length ? ' jr-warn' : ''}`;
-        standardsEl.textContent = flags.length ? flags.join(' ') : `Confluence standards re-read at ${new Date().toLocaleTimeString()} (${standards.length} pages).`;
-      } catch (e) {
-        standardsEl.hidden = false; standardsEl.className = 'jr-note jr-warn';
-        standardsEl.textContent = `Could not re-read the Confluence standards (${e.message}). The check may follow out-of-date rules — tell whoever maintains the checker.`;
-      }
-
-      // 2. Load the ticket through the existing checker.
-      showProgress(`Loading ${key} from Jira…`);
       const loadedP = nextEvent(['jira:loaded', 'jira:loaderror']);
       window.JiraChecker.load(key);
       const loaded = await loadedP;
@@ -323,8 +348,71 @@
         searchError.textContent = state.loadError;
         return;
       }
-      const data = loaded.detail.data;
+      state.ticketData = loaded.detail.data;
+      state.session[key] = state.ticketData.summary;
+      const legacy = document.getElementById('jr-legacy');
+      if (legacy) legacy.hidden = false;
+      const known = await api(`/jira/review/runs?key=${encodeURIComponent(key)}`).catch(() => ({ ticket: null }));
+      state.runs = known.ticket ? known.ticket.runs : [];
+      say(`${key} is loaded. Press “Run checker” to start the checks.`);
+    } finally {
+      state.busy = false; loadBtn.disabled = false; queueBtn.disabled = false; state.progress = '';
+      render();
+    }
+  }
+
+  async function startReview(rawKey, opts) {
+    const key = String(rawKey).toUpperCase();
+    // Reuse the ticket that was loaded a moment ago (a second slow read is not needed);
+    // "Recheck ticket" always reads it again from Jira.
+    const reuse = !(opts && opts.reload) && state.ticketData && state.ticketData.key === key;
+    state.busy = true; state.saved = false; state.run = null; state.loadError = ''; if (!reuse) state.ticketData = null;
+    state.selectedKey = key; searchError.textContent = ''; say('');
+    loadBtn.disabled = true; queueBtn.disabled = true;
+    state.prog = { key, phase: 'pre-check', rows: L.progressRows(), done: false };
+    showProgress(reuse ? 'Starting the preparatory checks…' : `Loading ${key} from Jira…`); render();
+    try {
+      // 1. Load the ticket through the existing checker (skipped when it was just loaded).
+      let data;
+      if (reuse) {
+        setRow('load', 'passed', 'Ticket details were loaded when you opened the ticket.');
+        data = state.ticketData;
+      } else {
+      setRow('load', 'checking', 'Loading ticket details from Jira…');
+      showProgress(`Loading ${key} from Jira…`);
+      const loadedP = nextEvent(['jira:loaded', 'jira:loaderror']);
+      window.JiraChecker.load(key);
+      const loaded = await loadedP;
+      if (loaded.name === 'jira:loaderror') {
+        state.loadError = loaded.detail.status === 404
+          ? `${key} was not found, or could not be read from Jira: ${loaded.detail.error}`
+          : loaded.detail.error;
+        searchError.textContent = state.loadError;
+        setRow('load', 'problem', state.loadError);
+        return;
+      }
+      setRow('load', 'passed', 'Ticket description, comments and attachments loaded.');
+      data = loaded.detail.data;
       state.ticketData = data;
+      }
+      // 2. Standards are re-read at the start of every run, never taken from a cache.
+      let standards = [];
+      setRow('standards', 'checking', 'Reading the relevant Confluence standards…');
+      showProgress('Re-reading the Confluence QA standards…');
+      try {
+        const s = await api('/jira/review/standards', { method: 'POST' });
+        standards = s.pages.filter(p => p.version != null).map(p => ({ title: p.title, version: p.version }));
+        const flags = [...(s.drift || []), ...(s.warning ? [s.warning] : [])];
+        standardsEl.hidden = false;
+        standardsEl.className = `jr-note${flags.length ? ' jr-warn' : ''}`;
+        standardsEl.textContent = flags.length ? flags.join(' ') : `Confluence standards re-read at ${new Date().toLocaleTimeString()} (${standards.length} pages).`;
+        setRow('standards', flags.length ? 'confirm' : 'passed', flags.length ? flags.join(' ') : `Relevant QA guidance loaded (${standards.length} pages re-read).`);
+      } catch (e) {
+        standardsEl.hidden = false; standardsEl.className = 'jr-note jr-warn';
+        standardsEl.textContent = `Could not re-read the Confluence standards (${e.message}). The check may follow out-of-date rules — tell whoever maintains the checker.`;
+        setRow('standards', 'confirm', 'Could not re-read the Confluence standards — the check may follow out-of-date rules.');
+      }
+
       const legacy = document.getElementById('jr-legacy');
       if (legacy) legacy.hidden = false;
       state.session[key] = data.summary;
@@ -339,21 +427,37 @@
       const known = await api(`/jira/review/runs?key=${encodeURIComponent(key)}`).catch(() => ({ ticket: null }));
       state.runs = known.ticket ? known.ticket.runs : [];
 
+      const sr = L.scopeRefsRows(data);
+      setRow('scope', sr.scope.state, sr.scope.detail);
+      setRow('refs', sr.refs.state, sr.refs.detail);
+      const open = run.decisions;
+      setRow('questions', open.length ? 'confirm' : 'passed', open.length ? `${open.length} question(s) need an answer: ${open[0].question}` : 'No open questions found on the ticket.');
+      state.prog.phase = run.phase;
+
       // 3. Run the initial check when the ticket is ready.
       if (data.ready) {
+        setRow('vpn', 'checking', 'Checking where your connection appears to be…');
+        setRow('status', 'checking', 'Reading the status of the ticket…');
+        const sc = window.JiraChecker.startChecks ? await window.JiraChecker.startChecks() : null;
+        const plan = sc && sc.plan, vpn = sc && sc.vpn;
+        setRow('status', plan ? (plan.plan.action === 'ask' ? 'problem' : 'passed') : 'confirm', plan ? `${plan.status}. ${plan.plan.message}` : 'Could not read the status of the ticket.');
+        setRow('vpn', vpn ? (vpn.status === 'confirmed' ? 'passed' : vpn.status === 'mismatch' ? 'problem' : 'confirm') : 'confirm', vpn ? vpn.message : 'Could not run the VPN check. Confirm the VPN by hand.');
+        setRow('run', 'checking', 'Waiting for you to confirm the start checklist…');
         showProgress('Starting the check…');
         const poll = setInterval(async () => {
-          try { const p = (await api(`/jira/review/progress?key=${encodeURIComponent(key)}`)).progress; if (p && !p.done) showProgress(p.text); } catch { /* progress is best-effort */ }
+          try { const p = (await api(`/jira/review/progress?key=${encodeURIComponent(key)}`)).progress; if (p && !p.done) { showProgress(p.text); setRow('run', 'checking', p.text); } } catch { /* progress is best-effort */ }
         }, 1000);
         const checkedP = nextEvent(['jira:checked', 'jira:checkerror']);
         const started = window.JiraChecker.runCheck();
         let result = started ? await checkedP : { name: 'jira:checkerror', detail: { error: 'Nothing to check for this ticket.' } };
         clearInterval(poll);
         if (result.name === 'jira:checkerror') {
+          setRow('run', 'problem', result.detail.error);
           run.findings = L.buildFindings({ ticket: data, decisions: run.decisions });
           run.findings.unshift({ id: 'automated-check', status: 'unable', title: 'The check could not run', expected: undefined, observed: result.detail.error, evidence: [] });
         } else {
           const c = result.detail.data;
+          setRow('run', c.success === false ? 'problem' : 'passed', (c.success === false ? 'The check ran and reported failures' : 'The check ran with no failures') + (c.platformsChecked && c.platformsChecked.length ? ` (${c.platformsChecked.join(' and ')}).` : '.'));
           run.platformsChecked = c.platformsChecked || run.platformsChecked;
           run.commentDraft = c.preview;
           run.findings = L.buildFindings({
@@ -364,12 +468,14 @@
       } else {
         run.findings = L.buildFindings({ ticket: data, decisions: run.decisions });
         run.findings.unshift({ id: 'ticket-ready', status: 'unable', title: 'The ticket could not be checked', observed: data.reason, evidence: [] });
+        setRow('run', 'problem', 'The ticket is not ready to check: ' + (data.reason || 'see the findings below.'));
       }
       run.finishedAt = new Date().toISOString();
       run.state = run.decisions.length ? 'awaiting-decision' : 'ready';
       await persist(run);
       say(`Check complete for ${key}.`);
     } finally {
+      if (state.prog) state.prog.done = true;
       state.busy = false; loadBtn.disabled = false; queueBtn.disabled = false; state.progress = '';
       render();
     }
@@ -402,7 +508,7 @@
   // Re-run the check; only the findings this answer affects take the new result.
   async function recheckAffected(run, d) {
     if (state.busy) return;
-    state.busy = true; showProgress('Rechecking what your answer affects…'); render();
+    state.busy = true; if (state.prog) state.prog.done = false; setRow('run', 'checking', 'Rechecking what your answer affects…'); showProgress('Rechecking what your answer affects…'); render();
     try {
       const poll = setInterval(async () => {
         try { const p = (await api(`/jira/review/progress?key=${encodeURIComponent(run.key)}`)).progress; if (p && !p.done) showProgress(p.text); } catch { /* best-effort */ }
@@ -481,7 +587,7 @@
     const r = L.extractKey(keyInput.value);
     if (r.error) { searchError.textContent = r.error; keyInput.focus(); return; }
     searchError.textContent = '';
-    startReview(r.key);
+    loadReview(r.key);
   });
 
   queueBtn.addEventListener('click', async () => {

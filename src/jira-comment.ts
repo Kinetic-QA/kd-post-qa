@@ -19,7 +19,11 @@ import type { TestRunResult } from './test-runner';
 
 // A run result plus the titles of the tests that passed, which the Checker adds
 // for the FAIL layout's Documentation section (Standing Rules #6/#12).
-export type CheckedRun = TestRunResult & { passedTests?: string[] };
+export type CheckedRun = TestRunResult & {
+  passedTests?: string[];
+  // Which platform each screenshot path came from, when both platforms ran.
+  screenshotPlatforms?: Record<string, 'Desktop' | 'Mobile'>;
+};
 
 export function adfDoc(...content: object[]) {
   return { type: 'doc', version: 1, content };

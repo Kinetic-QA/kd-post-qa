@@ -14,6 +14,8 @@
 // (approved) writes. This file deliberately does not import the Triage ticket
 // popup's code (gui/jira-ticket.ts): that side stays untouched.
 
+import { adviceProblems } from './finding-wording';
+
 export const BUG_SECTION_KEYS = [
   'summaryOfBug', 'affectedGeo', 'affectedPlatform', 'affectedPages', 'environment',
   'stepsToReplicate', 'actualResult', 'expectedResult', 'impactNotes', 'ccQaTeam',
@@ -141,6 +143,13 @@ export function checkBugEdit(brand: string, e: BugDraftEdit): { problems: string
   if (/^com$/i.test(e.sections.affectedGeo) && ['GC', 'SC', 'SNG'].includes(brand)) {
     problems.push(`${brand}'s .com site is the UK site — Affected GEO should say UK, not COM.`);
   }
+  // Standing Rules #28: findings say what was observed, never what to fix.
+  problems.push(...adviceProblems({
+    Summary: e.summary,
+    [BUG_SECTION_LABELS.summaryOfBug]: e.sections.summaryOfBug,
+    [BUG_SECTION_LABELS.actualResult]: e.sections.actualResult,
+    [BUG_SECTION_LABELS.impactNotes]: e.sections.impactNotes,
+  }));
   if (!e.assigneeAccountId) problems.push('No assignee — choose the developer (Ophir Oren by default; the person is always asked).');
   const unset: string[] = [];
   if (!e.fixVersionId) unset.push('Fix Version');

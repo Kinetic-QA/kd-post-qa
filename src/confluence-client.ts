@@ -29,7 +29,7 @@ const MAX_CHARS = 8000;
 // The cache keeps the whole page (up to this cap) and each caller's own size
 // limit is applied when it READS — so one caller asking for a long page never
 // leaves a truncated copy behind for another.
-const HARD_MAX_CHARS = 80000;
+const HARD_MAX_CHARS = 400000;
 
 function clip(text: string, maxChars: number): string {
   return text.length > maxChars ? text.slice(0, maxChars) + '\n\n[...truncated...]' : text;
