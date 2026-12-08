@@ -148,3 +148,32 @@ Options: `--dir <Data folder>`, `--today YYYY-MM-DD`, `--keep-last 3`,
 `--keep-days 90`. It is safe to run repeatedly. The **staging** copy uses its
 own temp folder and refuses `--apply` on any folder outside the system temp
 folder; a dry run against the real folder is allowed.
+
+## Back-filling pictures for older runs
+
+Runs from August to October 2026 went to OneDrive as results only (their
+`report.json` says `"reportOnly": true`), so the results page shows no
+screenshots or recordings for them and this computer holds the only copy.
+
+`npm run backfill-media` adds them, for the runs the keep rule still protects
+(newest 3 per brand + country, 90 days or newer, or pinned):
+
+- it rebuilds the run's screenshots, recordings and GIFs from this computer's
+  run folder, the same way an upload does;
+- it checks every row against the results already in OneDrive (same check,
+  status and exact duration) and skips the whole run if anything differs, so
+  results are never changed;
+- it copies the files in, adds their names to `report.json`, removes
+  `reportOnly` and sets `mediaBackfilled` to the date; `data.json` and pin
+  files are never touched;
+- the new files are set to online-only, so they leave this computer once
+  OneDrive has them.
+
+```
+npm run backfill-media                 # dry run: lists the runs and size
+npm run backfill-media -- --apply      # really back-fill (about 1 minute per run)
+npm run backfill-media -- --brand LP   # one brand only
+```
+
+Once a run's pictures are in OneDrive, the clean-up after the next upload of
+that brand can clear its folder from this computer as usual.
