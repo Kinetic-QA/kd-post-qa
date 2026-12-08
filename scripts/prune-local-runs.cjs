@@ -8,8 +8,9 @@
 //   - OneDrive has that run: Data/<BRAND>/<date>/<GEO>/report.json. A day never
 //     uploaded is kept and listed, never uploaded behind your back.
 //   - and this computer is not the only copy of its screenshots and recordings:
-//     when the run is among the newest 3 for its brand + country in OneDrive
-//     (so the retention rule means to keep its media) but OneDrive has no
+//     when the OneDrive retention rule means to keep the run's media (among the
+//     newest 3 for its brand + country in OneDrive, or 90 days old or newer, or
+//     pinned with keep.txt / .keep in OneDrive) but OneDrive has no
 //     .webp/.gif/.webm for it, the local folder is kept. Runs migrated before
 //     November 2026 went to OneDrive as results only (Cowork, PLAN.md 2026-12-08),
 //     so for brands run once (I36, LMS, LP, PSC, PSL, SG, ZI) the local folder is
@@ -25,7 +26,7 @@
 // Usage:
 //   node scripts/prune-local-runs.cjs --brand SC [--keep 3] [--dry-run]
 //   node scripts/prune-local-runs.cjs --all [--dry-run]
-//   options: --root "Test Reports"  --onedrive-dir <Data folder>
+//   options: --root "Test Reports"  --onedrive-dir <Data folder>  --today YYYY-MM-DD
 // Run by the GUI Upload button and "Done Today's test" after a successful
 // upload, for that brand. The STAGING copy only ever reports (dry run).
 
@@ -35,8 +36,19 @@ const path = require('path');
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const EXCLUDE_BRANDS = new Set(['TESTORDER']);
 const RECORDING_EXT = /\.(webp|gif|webm)$/i;
-// OneDrive's retention rule keeps the media of the newest 3 runs per brand + country.
+const { readPin } = require('../helpers/run-pin.cjs');
+const { ageInDays } = require('./retention-cleanup.cjs');
+
+// OneDrive's retention rule (scripts/retention-cleanup.cjs) keeps the media of
+// the newest 3 runs per brand + country, of anything 90 days old or newer, and
+// of pinned runs.
 const ONEDRIVE_KEEP_LAST = 3;
+const ONEDRIVE_KEEP_DAYS = 90;
+
+function localToday() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 
 function dirSize(p) {
   let n = 0;
@@ -62,7 +74,7 @@ function hasRecordings(dir) {
  * Works out (and unless dryRun, does) the local clean-up.
  * @returns {{ removed: {brand:string,geo:string,date:string,paths:string[],bytes:number}[], notInOneDrive: string[], onlyMediaCopy: string[], failed: string[], bytes: number, log: string[] }}
  */
-function pruneLocalRuns({ root, oneDriveDir, brands = null, keep = 3, dryRun = false }) {
+function pruneLocalRuns({ root, oneDriveDir, brands = null, keep = 3, dryRun = false, today = localToday() }) {
   if (!(keep >= 1)) throw new Error('keep must be at least 1');
   if (!oneDriveDir || !fs.existsSync(oneDriveDir)) throw new Error(`OneDrive folder not found (${oneDriveDir || 'not set'}), so nothing on this computer was cleared.`);
   const removed = [];
@@ -85,9 +97,16 @@ function pruneLocalRuns({ root, oneDriveDir, brands = null, keep = 3, dryRun = f
       : [];
     const inOneDrive = (date, geo) => fs.existsSync(path.join(oneDriveBrand, date, geo, 'report.json'));
     const newestInOneDrive = geo => oneDriveDates.filter(d => inOneDrive(d, geo)).slice(0, ONEDRIVE_KEEP_LAST);
-    // This computer holds the only screenshots and recordings of a run OneDrive means to keep.
+    // The OneDrive retention rule keeps a run's media while it is among the
+    // newest 3 for its brand + country, OR 90 days old or newer, OR pinned
+    // (keep.txt / .keep in its OneDrive folder) — scripts/retention-cleanup.cjs.
+    const mediaIsKept = (date, geo) =>
+      newestInOneDrive(geo).includes(date) ||
+      ageInDays(date, today) <= ONEDRIVE_KEEP_DAYS ||
+      readPin(path.join(oneDriveBrand, date, geo)) !== null;
+    // This computer holds the only screenshots and recordings of a run that rule keeps.
     const isOnlyMediaCopy = (date, geo) =>
-      newestInOneDrive(geo).includes(date) && !hasRecordings(path.join(oneDriveBrand, date, geo));
+      mediaIsKept(date, geo) && !hasRecordings(path.join(oneDriveBrand, date, geo));
 
     for (const geoEntry of fs.readdirSync(brandDir, { withFileTypes: true })) {
       if (!geoEntry.isDirectory() || geoEntry.name.startsWith('_')) continue;
@@ -207,6 +226,7 @@ if (require.main === module) {
       brands: brand ? [brand] : null,
       keep: Number(get('keep') || 3),
       dryRun,
+      ...(get('today') ? { today: get('today') } : {}),
     });
     if (staging) console.log('STAGING: report only, nothing on this computer was cleared.');
     for (const line of log) console.log(line);
