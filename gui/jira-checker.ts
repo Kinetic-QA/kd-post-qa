@@ -31,6 +31,7 @@ import {
 import {
   parseQaComments, findSamePassComment, detectRetest, buildReadiness,
   RetestInfo, ReadinessItem, passedTestTitles, platformsActuallyRun, readRunAttempts, refineAttempts, verifyAffectsVersion, postCheckTransitionPlan, resolveTransition, startQaPlan, vpnVerdict, IpLocation,
+  findDevelopers,
 } from './jira-checker-support';
 import {
   draftBugTickets, normaliseBugEdit, checkBugEdit, buildBugFields,
@@ -61,21 +62,8 @@ const TRANSITION_APPROVED   = process.env.JIRA_TRANSITION_APPROVED   ?? '101';
 const TRANSITION_REOPENED = process.env.JIRA_TRANSITION_QA_REJECTED ?? '81';
 const TRANSITION_ON_HOLD    = process.env.JIRA_TRANSITION_ON_HOLD    ?? '11';
 
-// The developers a failed pre-check can be handed to. Ophir Oren is the default
-// (Bug Ticket Standard v6, Protocol §4.9 step 12) and the person is always asked;
-// the others stay as options. Problems come back as plain flags, never thrown.
-const ASSIGNEE_NAMES = ['Ophir', 'Oleg', 'Gerline'];
-async function findDevelopers(jira: JiraClient): Promise<{ options: Array<{ accountId: string; displayName: string }>; flags: string[] }> {
-  const options: Array<{ accountId: string; displayName: string }> = [];
-  const flags: string[] = [];
-  const nameMatches = await Promise.all(ASSIGNEE_NAMES.map(n => jira.searchUsers(n)));
-  ASSIGNEE_NAMES.forEach((name, i) => {
-    const hits = (nameMatches[i] ?? []).filter(u => u.displayName.toLowerCase().includes(name.toLowerCase()));
-    if (hits.length === 1) options.push(hits[0]);
-    else flags.push(hits.length === 0 ? `Could not find "${name}" in Jira — use the search box.` : `Found ${hits.length} people matching "${name}" — use the search box to pick the right one.`);
-  });
-  return { options, flags };
-}
+// The developers a failed check can be handed to: findDevelopers in
+// jira-checker-support.ts, shared with the Triage "Create JIRA ticket" popup.
 
 // Reads the moves Jira offers this ticket and sends the one that matches the
 // expected id AND name (resolveTransition); sends nothing when it can't be sure.

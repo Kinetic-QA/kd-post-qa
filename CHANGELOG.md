@@ -9,7 +9,13 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
-## [Unreleased] - 2026-12-05
+## [Unreleased] - 2026-12-08
+
+### Changed
+
+- **"Create JIRA ticket" (Triage) now follows exactly the same rules as the JIRA Checker's bug tickets.** The two had their own copies of the rules, and they had started to drift apart. The popup now uses the JIRA Checker's own checks before anything is created, so both refuse the same things with the same message: a summary with more than three parts (any extra tag at the end, not just "TEST"), an empty section, Steps that don't open with a web address, COM instead of UK for Genting, Slingo and Spin Genie, advice wording such as "Please fix…", and no assignee. Both build the ticket for Jira the same way, and a " - " inside the page or issue wording no longer splits the title into extra parts.
+- **The popup offers the same developers as the JIRA Checker.** The assignee list is the developers (Ophir Oren, Oleg, Gerline), with Ophir chosen by default. Anyone else can still be found with the search box, and the confirm step still names the assignee before anything is created.
+- **The ticket draft now also reads "QA Lessons — Standing Rules" live from Confluence.** Until now it read only the Bug Ticket Standard and the Reporting Protocol, and repeated just one rule (#28) by hand. It now gets every rule's title, and the full text of the 11 rules that shape a bug ticket (for example #5 order-only copy changes on MC, #16 known broken links, #24 third-person wording, #27 ticket values as the baseline, #28 observations not instructions, #31 Ice36 markets). A rule added to the page later is picked up without a code change. If the page can't be read, the draft says so.
 
 ### Added
 

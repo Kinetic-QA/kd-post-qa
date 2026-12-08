@@ -20,30 +20,41 @@ import { BRAND_URLS } from '../helpers/brand-urls';
 import { JiraClient } from '../src/jira-client';
 import { getConfluencePageText, getConfluencePageVersion } from '../src/confluence-client';
 import { MODEL } from './visual-compare';
-import { verifyAffectsVersion } from './jira-checker-support';
-import { adviceProblems } from './finding-wording';
+import { verifyAffectsVersion, findDevelopers } from './jira-checker-support';
+// The ticket's sections, the checks before creating and the Jira payload are
+// the JIRA Checker's own (jira-checker-bug.ts), so a bug filed from Triage and
+// one filed from a post-check follow the same rules and read the same way.
+import { BugSectionKey, normaliseBugEdit, checkBugEdit, buildBugFields } from './jira-checker-bug';
+import { standingRulesForInterpreter } from '../src/standing-rules';
 
-// Who a new ticket can be assigned to, looked up in Jira by name (never a
-// guessed account id). Rosters per the Confluence "Team & Resource Directory"
-// (Projects and QA / Product and R&D) and the people on recent Jira bugs: the QA
-// team and the three developers. The person running the GUI (the Jira token's
-// owner) is listed first; Ophir Oren is the default developer (Bug Ticket
-// Standard v6, Protocol §4.9 step 12, changed 2026-12-01 from Boaz). The owner is
-// only the fallback when Ophir can't be found in Jira.
-// The confirm step names the assignee before anything is created, so the person
-// is always asked.
-const ASSIGNEE_LOOKUP: Array<{ name: string; role: 'QA' | 'Dev' }> = [
-  { name: 'Reeve', role: 'QA' },
-  { name: 'Edward', role: 'QA' },
-  { name: 'Kristel', role: 'QA' },
-  { name: 'Reyn', role: 'QA' },
-  { name: 'Ophir', role: 'Dev' },
-  { name: 'Oleg', role: 'Dev' },
-  { name: 'Gerline', role: 'Dev' },
-];
+// Who a new ticket can be assigned to: the same developers the JIRA Checker
+// offers (findDevelopers), with Ophir Oren preselected (Bug Ticket Standard v6,
+// Protocol §4.9 step 12). Anyone else can be found with the search box. The
+// confirm step names the assignee before anything is created, so the person is
+// always asked.
 
 const PROTOCOL_PAGE_ID = '281935875';      // QA Reporting Protocols & Guidelines 2026
 const BUG_STANDARD_PAGE_ID = '291209218';  // Bug Ticket Standard
+const STANDING_RULES_PAGE_ID = '282001429'; // QA Lessons — Standing Rules
+
+// Standing Rules the bug draft does not need in full: Jira comment layouts,
+// timing reports, VPN switching, the mobile viewport method, screenshot
+// technique, pre-check procedure, pop-up targeting technique, ?dem= links and
+// linked-ticket research. They still appear in the index. Unlike the ticket
+// interpreter, "Comment voice" (#24, findings in the third person) IS given in
+// full, because it governs how a finding is worded. A new rule is included in
+// full unless its title matches.
+const BUG_DRAFT_RULES_SKIP = /comment format|report timing|timing metrics|vpn switching|evidence screenshots|finishing a fail|mobile viewport verification|dem=|pre-check checklist|pop-up|mount-presence|suppression|predecessor|linked ticket|read the standards|pre-check is a QA check/i;
+
+// The Standing Rules text given to the bug-draft AI: every rule's title, plus
+// the full text of the rules that shape a bug ticket.
+export function bugDraftStandingRules(pageText: string | null): string | null {
+  return pageText ? standingRulesForInterpreter(pageText, BUG_DRAFT_RULES_SKIP) : null;
+}
+
+// " - " separates the three summary parts, so it cannot appear inside one
+// (same rule as the JIRA Checker's draft).
+const inPart = (t: string): string => t.replace(/ - /g, ' – ');
 
 // GUI brand code -> Jira project key. Only the 12 consumer-brand spaces —
 // never CMS/FF/DEV/KDP/PRM/RR etc. Keys verified live against the Jira
@@ -103,27 +114,6 @@ type Deps = {
   // that records a new one — owned by the Triage store in server.ts.
   getSavedTicket: (brand: string, dateStr: string, finding: Finding) => { key: string; url: string } | null;
   recordTicket: (brand: string, dateStr: string, finding: Finding, ticket: { key: string; url: string }) => void;
-};
-
-const SECTION_KEYS = [
-  'summaryOfBug', 'affectedGeo', 'affectedPlatform', 'affectedPages', 'environment',
-  'stepsToReplicate', 'actualResult', 'expectedResult', 'impactNotes', 'ccQaTeam',
-] as const;
-type SectionKey = typeof SECTION_KEYS[number];
-
-// The Description, in the Bug Ticket Standard's fixed order. Labels are the
-// standard's own wording.
-const SECTION_LABELS: Record<SectionKey, string> = {
-  summaryOfBug: 'Summary of Bug',
-  affectedGeo: 'Affected GEO',
-  affectedPlatform: 'Affected Platform',
-  affectedPages: 'Affected Pages',
-  environment: 'Environment',
-  stepsToReplicate: 'Steps to Replicate',
-  actualResult: 'Actual Result',
-  expectedResult: 'Expected Result',
-  impactNotes: 'Impact/Notes',
-  ccQaTeam: 'CC',
 };
 
 const testsRoot = (): string => path.join(process.cwd(), 'tests');
@@ -300,35 +290,6 @@ export async function standardsDriftFlags(baseline = CHECKS_WRITTEN_AGAINST): Pr
   return flags;
 }
 
-function adfText(text: string, bold = false): any {
-  return bold ? { type: 'text', text, marks: [{ type: 'strong' }] } : { type: 'text', text };
-}
-const adfPara = (...content: any[]): any => ({ type: 'paragraph', content });
-
-// ADF for the Description: one bold label paragraph then its content, each as
-// its own block. Steps are a real numbered list followed by an empty
-// paragraph — ADF has no "list absorbs the next line" trap (that is a
-// ProseMirror editor behaviour, not an API one).
-function buildDescriptionAdf(sections: Record<SectionKey, string>): any {
-  const content: any[] = [];
-  for (const key of SECTION_KEYS) {
-    const value = sections[key] ?? '';
-    content.push(adfPara(adfText(`${SECTION_LABELS[key]}${key === 'ccQaTeam' ? ':' : ''}`, true), ...(key === 'ccQaTeam' ? [adfText(` ${value}`)] : [])));
-    if (key === 'ccQaTeam') continue;
-    if (key === 'stepsToReplicate') {
-      const steps = value.split('\n').map(s => s.replace(/^\s*\d+[.)]\s*/, '').trim()).filter(Boolean);
-      content.push({
-        type: 'orderedList',
-        content: steps.map(s => ({ type: 'listItem', content: [adfPara(adfText(s))] })),
-      });
-      content.push(adfPara());
-    } else {
-      for (const line of value.split('\n').filter(l => l.trim())) content.push(adfPara(adfText(line)));
-    }
-  }
-  return { type: 'doc', version: 1, content };
-}
-
 export function registerJiraTicketRoutes(app: Express, deps: Deps): void {
   // Evidence screenshot for the popup thumbnail, resolved by finding + platform
   // (never a client-supplied path) and confined to Test Reports/.
@@ -381,50 +342,42 @@ export function registerJiraTicketRoutes(app: Express, deps: Deps): void {
     const gate = detectBlockedPage(finding);
 
     // ── Live standards + read-only Jira lookups, in parallel ──────────────
-    const [protocolText, bugStandardText, jiraLookups, driftFlags] = await Promise.all([
+    const [protocolText, bugStandardText, standingRulesPage, jiraLookups, driftFlags] = await Promise.all([
       getConfluencePageText(PROTOCOL_PAGE_ID, undefined, STANDARDS_MAX_CHARS),
       getConfluencePageText(BUG_STANDARD_PAGE_ID, undefined, STANDARDS_MAX_CHARS),
+      // The whole page (about 97,000 characters), not the 8,000 default.
+      getConfluencePageText(STANDING_RULES_PAGE_ID, undefined, 200000),
       (async () => {
         try {
           const jira = new JiraClient();
-          const [me, nameMatches, versions, fields] = await Promise.all([
-            jira.getMyself(),
-            Promise.all(ASSIGNEE_LOOKUP.map(a => jira.searchUsers(a.name))),
+          const [developers, versions, fields] = await Promise.all([
+            findDevelopers(jira),
             jira.getProjectVersions(project.key),
             jira.getIssueTypeFields(project.key, 'Bug'),
           ]);
-          return { me, nameMatches, versions, fields, error: null as string | null };
+          return { developers, versions, fields, error: null as string | null };
         } catch (e) {
-          return { me: null, nameMatches: [] as Array<Array<{ accountId: string; displayName: string }>>, versions: [], fields: null, error: e instanceof Error ? e.message : String(e) };
+          return { developers: { options: [], flags: [] as string[] }, versions: [], fields: null, error: e instanceof Error ? e.message : String(e) };
         }
       })(),
       standardsDriftFlags(),
     ]);
+    // An index of every Standing Rule plus the full text of the ones that shape
+    // a bug ticket, read live like the JIRA Checker does.
+    const standingRules = bugDraftStandingRules(standingRulesPage);
+    if (!standingRules) flags.push('Could not read QA Lessons — Standing Rules from Confluence — the draft was written without them.');
     // First in the list: it affects how far to trust everything else below.
     flags.unshift(...driftFlags);
     if (!bugStandardText) flags.push('Could not read the Bug Ticket Standard from Confluence — the draft was written without it. Check it against the standard before creating.');
     const protocolIssues = protocolText ? protocolIssueSection(protocolText) : null;
     if (!protocolIssues) flags.push('Could not read the issue-reporting section (§4) of QA Reporting Protocols & Guidelines from Confluence — the draft was written without it.');
-    // Assignee choices: me first (the default), then each named person — but only
-    // when the name matches exactly one Jira account; an ambiguous or missing name
-    // is flagged, never guessed.
-    const assigneeOptions: Array<{ accountId: string; displayName: string; role?: 'QA' | 'Dev' }> = [];
-    const addAssignee = (u: { accountId: string; displayName: string }, role?: 'QA' | 'Dev') => {
-      if (!assigneeOptions.some(o => o.accountId === u.accountId)) assigneeOptions.push({ ...u, role });
-    };
-    ASSIGNEE_LOOKUP.forEach(({ name, role }, i) => {
-      const hits = (jiraLookups.nameMatches[i] ?? []).filter(u => u.displayName.toLowerCase().includes(name.toLowerCase()));
-      if (hits.length === 1) addAssignee(hits[0], role);
-      else if (!jiraLookups.error) flags.push(hits.length === 0 ? `Could not find "${name}" in Jira for the assignee list.` : `Found ${hits.length} people matching "${name}" in Jira — use the search box to pick the right one.`);
-    });
-    // The token's owner is the default; make sure it is first even if not matched above.
-    if (jiraLookups.me) {
-      const at = assigneeOptions.findIndex(o => o.accountId === jiraLookups.me!.accountId);
-      const mine = at >= 0 ? assigneeOptions.splice(at, 1)[0] : { ...jiraLookups.me, role: 'QA' as const };
-      assigneeOptions.unshift(mine);
-    }
-    // Ophir Oren by default; the token's owner only if Ophir isn't a single Jira match.
-    const defaultAssignee = assigneeOptions.find(o => o.role === 'Dev' && /ophir/i.test(o.displayName)) ?? jiraLookups.me;
+    // Assignee choices: the JIRA Checker's developer list (each name matched to
+    // exactly one Jira account; an ambiguous or missing name is flagged, never
+    // guessed), Ophir Oren preselected. If Ophir can't be found nobody is
+    // preselected and the person chooses.
+    const assigneeOptions = jiraLookups.developers.options.map(u => ({ ...u, role: 'Dev' as const }));
+    if (!jiraLookups.error) flags.push(...jiraLookups.developers.flags);
+    const defaultAssignee = assigneeOptions.find(o => /ophir/i.test(o.displayName)) ?? null;
     if (jiraLookups.error) flags.push(`Could not read Jira (${jiraLookups.error}) — project, priority, versions and assignee below are unconfirmed.`);
     else if (!jiraLookups.fields) flags.push(`Jira space ${project.key} has no "Bug" work type.`);
 
@@ -465,6 +418,9 @@ ${bugStandardText ?? '(unavailable)'}
 
 === QA REPORTING PROTOCOL §4.3-4.7 (Confluence, live) ===
 ${protocolIssues ?? '(unavailable)'}
+
+=== QA LESSONS — STANDING RULES (Confluence, live; the same rules the JIRA Checker follows) ===
+${standingRules ?? '(unavailable)'}
 
 === ${noticed ? 'WHAT WAS NOTICED' : 'THE FAILURE'} ===
 Brand: ${brand}   GEO: ${geo}   Platform(s) ${noticed ? 'it was seen on' : 'that failed'}: ${platformText}   Environment: ${env}
@@ -552,7 +508,7 @@ Rules:
 
     // Title: exactly three segments, "[Brand + Geo] - [Page/Feature] - [Issue]",
     // no trailing status tags (Protocol §4.3 / Bug Ticket Standard).
-    const summary = `${brand} ${geo} - ${str(ai.pageFeature) || 'Page'} - ${str(ai.issue) || 'Issue found by regression test'}`;
+    const summary = `${brand} ${geo} - ${inPart(str(ai.pageFeature) || 'Page')} - ${inPart(str(ai.issue) || 'Issue found by regression test')}`;
 
     // Fix Version: the project's option with "Next" in its name (Protocol §4.9 step 11).
     const next = jiraLookups.versions.find(v => /next/i.test(v.name) && !v.archived) ?? null;
@@ -586,7 +542,7 @@ Rules:
         expectedResult: str(ai.expectedResult),
         impactNotes: str(ai.impactNotes) || 'None',
         ccQaTeam: 'QA Team',
-      } satisfies Record<SectionKey, string>,
+      } satisfies Record<BugSectionKey, string>,
       environment: env,
       fields: {
         priority,
@@ -617,50 +573,16 @@ Rules:
 
   // Validates the edited draft against the written standard and builds the exact
   // Jira payload. Problems are reported, never silently fixed.
+  // The same checks and payload as the JIRA Checker's bug tickets
+  // (jira-checker-bug.ts): three-part summary with no trailing tags, every
+  // section filled, Steps opening with a URL, COM-vs-UK, no advice wording
+  // (Standing Rules #28), an assignee chosen. Problems are reported, never
+  // silently fixed.
   function checkDraft(brand: string, draft: any) {
     const project = BRAND_TO_JIRA_PROJECT[brand];
-    const sections = {} as Record<SectionKey, string>;
-    for (const key of SECTION_KEYS) sections[key] = str(draft?.sections?.[key]);
-    const summary = str(draft?.summary);
-
-    const problems: string[] = [];
-    if (!summary) problems.push('Summary is empty.');
-    else if ((summary.match(/ - /g) ?? []).length < 2) problems.push('Summary should be "[Brand + Geo] - [Page/Feature] - [Issue]" (three parts).');
-    if (/\b(TEST|TEST RUN)\b/i.test(summary.split(' - ').slice(3).join(' - '))) problems.push('Summary has a trailing status tag — the standard allows exactly three parts.');
-    for (const key of SECTION_KEYS) if (!sections[key]) problems.push(`"${SECTION_LABELS[key]}" is empty.`);
-    if (sections.stepsToReplicate && !/https?:\/\//i.test(sections.stepsToReplicate.split('\n')[0] ?? '')) problems.push('Steps to Replicate must open with a real URL.');
-    if (/^com$/i.test(sections.affectedGeo.trim()) && ['GC', 'SC', 'SNG'].includes(brand)) problems.push(`${brand}'s .com site is the UK site — Affected GEO should say UK, not COM.`);
-    // Standing Rules #28: findings say what was observed, never what to fix.
-    // Expected Result is left alone — it states what the ticket asks for.
-    problems.push(...adviceProblems({
-      Summary: summary,
-      [SECTION_LABELS.summaryOfBug]: sections.summaryOfBug,
-      [SECTION_LABELS.actualResult]: sections.actualResult,
-      [SECTION_LABELS.impactNotes]: sections.impactNotes,
-    }));
-    const priority = str(draft?.priority);
-    const assigneeId = str(draft?.assigneeAccountId);
-    if (!assigneeId) problems.push('No assignee — choose the developer to assign it to.');
-
-    const fixVersionId = str(draft?.fixVersionId);
-    const affectsVersionId = str(draft?.affectsVersionId);
-    const labels: string[] = (Array.isArray(draft?.labels) ? draft.labels : []).map(str).filter(Boolean);
-
-    const fields: Record<string, unknown> = {
-      project: { key: project.key },
-      issuetype: { name: 'Bug' },
-      summary,
-      description: buildDescriptionAdf(sections),
-      assignee: { accountId: assigneeId },
-      ...(priority ? { priority: { name: priority } } : {}),
-      ...(labels.length ? { labels } : {}),
-      ...(fixVersionId ? { fixVersions: [{ id: fixVersionId }] } : {}),
-      ...(affectsVersionId ? { versions: [{ id: affectsVersionId }] } : {}),
-    };
-    const unset: string[] = [];
-    if (!fixVersionId) unset.push('Fix Version');
-    if (!affectsVersionId) unset.push('Affects Version');
-    if (!labels.length) unset.push('Labels');
+    const edit = normaliseBugEdit(draft);
+    const { problems, unset } = checkBugEdit(brand, edit);
+    const fields = buildBugFields(project.key, edit);
     return { project, problems, fields, unset };
   }
 

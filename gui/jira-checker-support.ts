@@ -531,6 +531,24 @@ export function passedTestTitles(brand: string | undefined, geo: string | undefi
   }
 }
 
+// The developers a new bug ticket can be assigned to, used by both the JIRA
+// Checker and the Triage "Create JIRA ticket" popup so they offer the same
+// people. Ophir Oren is the default (Bug Ticket Standard v6, Protocol §4.9
+// step 12) and the person is always asked; the others stay as options. Looked up
+// by name, never a guessed account id. Problems come back as plain flags, never thrown.
+export const ASSIGNEE_NAMES = ['Ophir', 'Oleg', 'Gerline'];
+export async function findDevelopers(jira: JiraClient): Promise<{ options: Array<{ accountId: string; displayName: string }>; flags: string[] }> {
+  const options: Array<{ accountId: string; displayName: string }> = [];
+  const flags: string[] = [];
+  const nameMatches = await Promise.all(ASSIGNEE_NAMES.map(n => jira.searchUsers(n)));
+  ASSIGNEE_NAMES.forEach((name, i) => {
+    const hits = (nameMatches[i] ?? []).filter(u => u.displayName.toLowerCase().includes(name.toLowerCase()));
+    if (hits.length === 1) options.push(hits[0]);
+    else flags.push(hits.length === 0 ? `Could not find "${name}" in Jira — use the search box.` : `Found ${hits.length} people matching "${name}" — use the search box to pick the right one.`);
+  });
+  return { options, flags };
+}
+
 // Reads a newly created ticket back and compares its Affects Version with the
 // version that was approved (by id → name). Returns a plain warning when they
 // differ or can't be read; null when they match or none was chosen (a blank
