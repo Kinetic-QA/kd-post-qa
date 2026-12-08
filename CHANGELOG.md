@@ -9,6 +9,12 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [Unreleased] - 2026-12-08
+
+### Added
+
+- **The plan now proposes sharper recordings on the results page.** PLAN.md records a tested idea, not yet built: replace each test's GIF with an animated WebP. GIF can only show 256 colours, so game thumbnails and gradients look blotchy, and it is kept small (560 px wide) to stay under the size limit. On a real Slingo UK recording, a WebP 900 px wide in full colour came out the same size (about 1 MB) and opened fine on the results page. The plan also notes what was tried and ruled out: showing the original video directly, and saving the video under a picture name.
+
 ## [Unreleased] - 2026-12-05
 
 ### Added
