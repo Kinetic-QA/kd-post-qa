@@ -67,6 +67,13 @@ test.describe('retention clean-up', () => {
     expect(find(runs, 'GC', 'UK', '2026-01-01').media).toEqual([]);
   });
 
+  test('keep.txt pins a run too (the page can read it; it cannot read .keep)', () => {
+    for (const d of ['2026-01-01', '2026-02-01', '2026-03-01', '2026-04-01']) makeRun(root, 'GC', d, 'UK');
+    fs.writeFileSync(path.join(root, 'GC', '2026-01-01', 'UK', 'keep.txt'), ['', 'GC 2.9 release baseline', ''].join('\n'));
+    const { runs } = planRetention(root, { today: '2026-12-08' });
+    expect(find(runs, 'GC', 'UK', '2026-01-01').keepReasons).toEqual(['pinned: GC 2.9 release baseline']);
+  });
+
   test('applying deletes media only; report.json, data.json, .keep and other files stay', () => {
     for (const d of ['2026-01-01', '2026-02-01', '2026-03-01', '2026-04-01']) makeRun(root, 'SC', d, 'UK');
     const plan = planRetention(root, { today: '2026-12-08' });

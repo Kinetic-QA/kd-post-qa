@@ -1,20 +1,29 @@
 // Clears older run folders from this computer once they are safely in OneDrive
-// (Reeve, 2026-12-08): Test Reports/ only keeps the newest 2 days of runs per
-// brand + country, so Review, Triage and Earlier Runs still work for recent
-// runs while older ones live in the shared OneDrive folder.
+// (Reeve, 2026-12-08): Test Reports/ keeps the newest 3 runs per brand + country
+// (the same 3 the OneDrive retention rule keeps, PLAN.md), so Review, Triage and
+// Earlier Runs still work for recent runs while older ones live in OneDrive.
 //
 // An older day folder (Test Reports/<BRAND>/<GEO>/<date>/) is deleted ONLY when
-// OneDrive already has that run: Data/<BRAND>/<date>/<GEO>/report.json. A day
-// never uploaded to OneDrive is kept and listed, never uploaded behind your back.
+// it is safe to:
+//   - OneDrive has that run: Data/<BRAND>/<date>/<GEO>/report.json. A day never
+//     uploaded is kept and listed, never uploaded behind your back.
+//   - and this computer is not the only copy of its screenshots and recordings:
+//     when the run is among the newest 3 for its brand + country in OneDrive
+//     (so the retention rule means to keep its media) but OneDrive has no
+//     .webp/.gif/.webm for it, the local folder is kept. Runs migrated before
+//     November 2026 went to OneDrive as results only (Cowork, PLAN.md 2026-12-08),
+//     so for brands run once (I36, LMS, LP, PSC, PSL, SG, ZI) the local folder is
+//     the only visual record.
 // A loose "<date>.zip" next to a deleted day folder (an old archive of that same
 // day) goes with it. Of the brand's combined multi-country reports
-// (_blob-reports/<date>..., about 95 GB across brands on 2026-12-08) only the
-// latest day is kept; an older one goes once OneDrive has that day's results
-// (Data/<BRAND>/<date>/report.json, or any country's report.json for older uploads).
+// (_blob-reports/<date>...) only the latest day is kept; an older one goes once
+// OneDrive has that day's results and none of that day's countries is a run
+// whose only screenshots and recordings are on this computer and whose own
+// run folder is not staying here.
 // Other "_" folders (such as _triage) are left alone.
 //
 // Usage:
-//   node scripts/prune-local-runs.cjs --brand SC [--keep 2] [--dry-run]
+//   node scripts/prune-local-runs.cjs --brand SC [--keep 3] [--dry-run]
 //   node scripts/prune-local-runs.cjs --all [--dry-run]
 //   options: --root "Test Reports"  --onedrive-dir <Data folder>
 // Run by the GUI Upload button and "Done Today's test" after a successful
@@ -25,6 +34,9 @@ const path = require('path');
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const EXCLUDE_BRANDS = new Set(['TESTORDER']);
+const RECORDING_EXT = /\.(webp|gif|webm)$/i;
+// OneDrive's retention rule keeps the media of the newest 3 runs per brand + country.
+const ONEDRIVE_KEEP_LAST = 3;
 
 function dirSize(p) {
   let n = 0;
@@ -37,15 +49,25 @@ function dirSize(p) {
 
 const gb = n => `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
 
+function hasRecordings(dir) {
+  if (!fs.existsSync(dir)) return false;
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (e.isFile() && RECORDING_EXT.test(e.name)) return true;
+    if (e.isDirectory() && hasRecordings(path.join(dir, e.name))) return true;
+  }
+  return false;
+}
+
 /**
  * Works out (and unless dryRun, does) the local clean-up.
- * @returns {{ removed: {brand:string,geo:string,date:string,paths:string[],bytes:number}[], notInOneDrive: string[], bytes: number, log: string[] }}
+ * @returns {{ removed: {brand:string,geo:string,date:string,paths:string[],bytes:number}[], notInOneDrive: string[], onlyMediaCopy: string[], failed: string[], bytes: number, log: string[] }}
  */
-function pruneLocalRuns({ root, oneDriveDir, brands = null, keep = 2, dryRun = false }) {
+function pruneLocalRuns({ root, oneDriveDir, brands = null, keep = 3, dryRun = false }) {
   if (!(keep >= 1)) throw new Error('keep must be at least 1');
   if (!oneDriveDir || !fs.existsSync(oneDriveDir)) throw new Error(`OneDrive folder not found (${oneDriveDir || 'not set'}), so nothing on this computer was cleared.`);
   const removed = [];
   const notInOneDrive = [];
+  const onlyMediaCopy = [];
   const failed = [];
   let bytes = 0;
   const brandList = brands ?? (fs.existsSync(root) ? fs.readdirSync(root, { withFileTypes: true })
@@ -54,6 +76,19 @@ function pruneLocalRuns({ root, oneDriveDir, brands = null, keep = 2, dryRun = f
   for (const brand of brandList) {
     const brandDir = path.join(root, brand);
     if (!fs.existsSync(brandDir)) continue;
+
+    // OneDrive's view of this brand: which runs exist, and which are among the
+    // newest 3 per country (the ones whose media the retention rule keeps).
+    const oneDriveBrand = path.join(oneDriveDir, brand);
+    const oneDriveDates = fs.existsSync(oneDriveBrand)
+      ? fs.readdirSync(oneDriveBrand, { withFileTypes: true }).filter(e => e.isDirectory() && DATE_RE.test(e.name)).map(e => e.name).sort().reverse()
+      : [];
+    const inOneDrive = (date, geo) => fs.existsSync(path.join(oneDriveBrand, date, geo, 'report.json'));
+    const newestInOneDrive = geo => oneDriveDates.filter(d => inOneDrive(d, geo)).slice(0, ONEDRIVE_KEEP_LAST);
+    // This computer holds the only screenshots and recordings of a run OneDrive means to keep.
+    const isOnlyMediaCopy = (date, geo) =>
+      newestInOneDrive(geo).includes(date) && !hasRecordings(path.join(oneDriveBrand, date, geo));
+
     for (const geoEntry of fs.readdirSync(brandDir, { withFileTypes: true })) {
       if (!geoEntry.isDirectory() || geoEntry.name.startsWith('_')) continue;
       const geo = geoEntry.name;
@@ -62,8 +97,12 @@ function pruneLocalRuns({ root, oneDriveDir, brands = null, keep = 2, dryRun = f
         .filter(e => e.isDirectory() && DATE_RE.test(e.name)).map(e => e.name)
         .sort().reverse();
       for (const date of dates.slice(keep)) {
-        if (!fs.existsSync(path.join(oneDriveDir, brand, date, geo, 'report.json'))) {
+        if (!inOneDrive(date, geo)) {
           notInOneDrive.push(`${brand} ${geo} ${date}`);
+          continue;
+        }
+        if (isOnlyMediaCopy(date, geo)) {
+          onlyMediaCopy.push(`${brand} ${geo} ${date}`);
           continue;
         }
         const paths = [path.join(geoDir, date)];
@@ -86,7 +125,8 @@ function pruneLocalRuns({ root, oneDriveDir, brands = null, keep = 2, dryRun = f
     // Combined multi-country reports (_blob-reports/<date>...): only the
     // brand's latest day is kept, the one the GUI links after a multi-country
     // run (Reeve, 2026-12-08). An older day's goes once OneDrive has that day's
-    // combined report.json; otherwise it is kept and listed.
+    // results, unless one of its countries is a run whose only screenshots and
+    // recordings are on this computer (the combined report holds copies too).
     const blobDir = path.join(brandDir, '_blob-reports');
     if (!fs.existsSync(blobDir)) continue;
     const byDate = new Map();
@@ -101,11 +141,22 @@ function pruneLocalRuns({ root, oneDriveDir, brands = null, keep = 2, dryRun = f
       if (date === latest) continue;
       // The day counts as in OneDrive when its combined report.json is there
       // or, for runs uploaded before 2026-12-04, any country's report.json.
-      const oneDriveDay = path.join(oneDriveDir, brand, date);
-      const dayInOneDrive = fs.existsSync(path.join(oneDriveDay, 'report.json')) ||
-        (fs.existsSync(oneDriveDay) && fs.readdirSync(oneDriveDay).some(g => fs.existsSync(path.join(oneDriveDay, g, 'report.json'))));
+      const oneDriveDay = path.join(oneDriveBrand, date);
+      const geosThatDay = fs.existsSync(oneDriveDay)
+        ? fs.readdirSync(oneDriveDay, { withFileTypes: true }).filter(e => e.isDirectory() && inOneDrive(date, e.name)).map(e => e.name)
+        : [];
+      const dayInOneDrive = fs.existsSync(path.join(oneDriveDay, 'report.json')) || geosThatDay.length > 0;
       if (!dayInOneDrive) {
         notInOneDrive.push(`${brand} combined report ${date}`);
+        continue;
+      }
+      // Needed only while it would be the last copy: a country whose media is
+      // nowhere in OneDrive AND whose own run folder is not staying on this
+      // computer (that folder holds the same screenshots and recordings).
+      const goneHere = new Set(removed.filter(r => r.brand === brand).map(r => `${r.geo}/${r.date}`));
+      const runFolderStays = geo => fs.existsSync(path.join(brandDir, geo, date)) && !goneHere.has(`${geo}/${date}`);
+      if (geosThatDay.some(geo => isOnlyMediaCopy(date, geo) && !runFolderStays(geo))) {
+        onlyMediaCopy.push(`${brand} combined report ${date}`);
         continue;
       }
       const size = paths.reduce((n, p) => n + dirSize(p), 0);
@@ -125,9 +176,10 @@ function pruneLocalRuns({ root, oneDriveDir, brands = null, keep = 2, dryRun = f
   const verb = dryRun ? 'would clear' : 'cleared';
   const log = removed.map(r => `${brand4(r)}: ${verb} from this computer, ${gb(r.bytes)} (it is in OneDrive)`);
   if (notInOneDrive.length) log.push(`Kept on this computer, not in OneDrive yet: ${notInOneDrive.join(', ')}`);
+  if (onlyMediaCopy.length) log.push(`Kept on this computer, the only copy of their screenshots and recordings (OneDrive has their results only): ${onlyMediaCopy.join(', ')}`);
   for (const f of failed) log.push(`Could not clear ${f}`);
-  log.push(`This computer: ${verb} ${removed.length} older folder(s), ${gb(bytes)}. The newest ${keep} days per brand + country stay for Review and Earlier Runs.`);
-  return { removed, notInOneDrive, failed, bytes, log };
+  log.push(`This computer: ${verb} ${removed.length} older folder(s), ${gb(bytes)}. The newest ${keep} runs per brand + country stay for Review and Earlier Runs.`);
+  return { removed, notInOneDrive, onlyMediaCopy, failed, bytes, log };
 }
 
 const brand4 = r => `${r.brand} ${r.geo} ${r.date}`;
@@ -142,7 +194,7 @@ if (require.main === module) {
   const get = k => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : undefined; };
   const brand = get('brand');
   if (!brand && !argv.includes('--all')) {
-    console.error('Usage: node scripts/prune-local-runs.cjs --brand SC | --all [--keep 2] [--dry-run] [--root "Test Reports"] [--onedrive-dir <Data folder>]');
+    console.error('Usage: node scripts/prune-local-runs.cjs --brand SC | --all [--keep 3] [--dry-run] [--root "Test Reports"] [--onedrive-dir <Data folder>]');
     process.exit(1);
   }
   if (brand && !/^[A-Za-z0-9]+$/.test(brand)) { console.error(`Invalid brand: ${brand}`); process.exit(1); }
@@ -153,7 +205,7 @@ if (require.main === module) {
       root: get('root') ? path.resolve(get('root')) : path.join(ROOT, 'Test Reports'),
       oneDriveDir: get('onedrive-dir') || require('../helpers/onedrive-upload.cjs').oneDriveDataDir().dir,
       brands: brand ? [brand] : null,
-      keep: Number(get('keep') || 2),
+      keep: Number(get('keep') || 3),
       dryRun,
     });
     if (staging) console.log('STAGING: report only, nothing on this computer was cleared.');
