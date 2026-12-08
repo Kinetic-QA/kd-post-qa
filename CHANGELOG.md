@@ -29,6 +29,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **The popup offers the same developers as the JIRA Checker.** The assignee list is the developers (Ophir Oren, Oleg, Gerline), with Ophir chosen by default. Anyone else can still be found with the search box, and the confirm step still names the assignee before anything is created.
 - **The ticket draft now also reads "QA Lessons — Standing Rules" live from Confluence.** Until now it read only the Bug Ticket Standard and the Reporting Protocol, and repeated just one rule (#28) by hand. It now gets every rule's title, and the full text of the 11 rules that shape a bug ticket (for example #5 order-only copy changes on MC, #16 known broken links, #24 third-person wording, #27 ticket values as the baseline, #28 observations not instructions, #31 Ice36 markets). A rule added to the page later is picked up without a code change. If the page can't be read, the draft says so.
 
+### Fixed
+
+- **The old-trace clean-up now also covers runs from August and September.** Those runs keep their results straight in the day's folder instead of a separate folder per run, and the clean-up only looked in the per-run folders. So the passed tests' traces of every older run were still on this computer, about 118 GB including their copies in the HTML reports. Cowork spotted it when checking the numbers. The clean-up now looks in both places. A dry run finds 4,727 more passed/skipped traces, about 110.6 GB. Failed and flaky tests still keep theirs.
+
 ## [Unreleased] - 2026-12-05
 
 ### Added

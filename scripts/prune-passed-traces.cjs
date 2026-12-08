@@ -89,9 +89,16 @@ function prunePassedTraces({ root = path.join(process.cwd(), 'Test Reports'), br
       }
     }
 
-    for (const run of fs.readdirSync(dayDir, { withFileTypes: true })) {
-      if (!run.isDirectory() || !/^run-/.test(run.name)) continue;
-      const testResultsDir = path.join(dayDir, run.name, 'test-results');
+    // Each run's test-results: in its own run-HH-MM-SS folder, or — for runs
+    // before each run got its own folder (Aug–Sep 2026) — straight under the
+    // day folder. The older layout was missed by the first sweep on 2026-12-08
+    // (Cowork spotted ~118 GB of traces still there).
+    const runDirs = fs.readdirSync(dayDir, { withFileTypes: true })
+      .filter(e => e.isDirectory() && /^run-/.test(e.name))
+      .map(e => ({ name: e.name, testResultsDir: path.join(dayDir, e.name, 'test-results') }));
+    if (fs.existsSync(path.join(dayDir, 'test-results'))) runDirs.unshift({ name: 'test-results', testResultsDir: path.join(dayDir, 'test-results') });
+    for (const run of runDirs) {
+      const testResultsDir = run.testResultsDir;
       const resultsPath = path.join(testResultsDir, 'results.json');
       if (!fs.existsSync(resultsPath)) continue;
       let results;
