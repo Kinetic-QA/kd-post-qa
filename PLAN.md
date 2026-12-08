@@ -1654,6 +1654,75 @@ builder both worked.
 
 ---
 
+## Recordings: Replace GIF with Animated WebP — Claude (Cowork) — 2026-12-07
+
+Tested and proven. Not yet built.
+
+### Why
+
+The GIF animation is visibly pixelated because GIF is limited to 256 colours,
+and it is generated only 560 px wide to stay under the size cap. On a casino
+site full of game thumbnails and gradients, 256 colours band badly.
+
+Animated WebP is read by the Microsoft 365 connector exactly like any other
+image, so the page needs no new permission and no plugin. It carries full
+colour and compresses far better.
+
+### Measured on one real recording
+
+SC UK 2026-12-04, source `.webm` 3,887,399 bytes:
+
+| Format | Width | Colours | Size |
+|---|---|---|---|
+| GIF (current) | 560 px | 256 | about 1 MB |
+| **Animated WebP** | **900 px** | **full** | **1,086,666 bytes** |
+
+Same size, 60% wider, no colour banding. Confirmed readable through the
+connector: it returned the WebP as an image, with the page's small print legible.
+
+### What was ruled out, with evidence
+
+- **Serving the `.webm` directly.** The connector refuses it by type, not size.
+  A 1,189,231-byte file came back: "This file's type (video/webm) can't be read
+  through this connector."
+- **Storing the `.webm` under an image extension.** Tried `probe-video.png`.
+  The connector tried to process it as an image and failed on the header. It
+  does not hand back raw bytes.
+- **A plugin or player.** The artifact loads only its own files, so an outside
+  player renders blank whatever is installed.
+
+### Build
+
+1. In `scripts/build-report-data.cjs`, replace the GIF ladder with WebP:
+
+   ```
+   ffmpeg -v error -y -i <input.webm> \
+     -vf "fps=4,scale=900:-1:flags=lanczos" \
+     -c:v libwebp_anim -lossless 0 -q:v 55 -loop 0 -an <output.webp>
+   ```
+
+   Fallbacks if a file still exceeds the cap, in order: `q:v 40`, then
+   `fps=3,scale=720`, then `fps=2,scale=560`.
+2. Name the field `anim` in `report.json` instead of `gif`, and give it the
+   `.webp` file name. The page already reads `anim` first and falls back to
+   `gif`, so old runs keep working untouched.
+3. Keep uploading the `.webm` alongside it, unchanged. That decision stands.
+4. Do not convert the 94 runs already uploaded. Their GIFs still display; new
+   runs simply look better.
+
+### Definition of done
+
+- [ ] A new run writes a `.webp` animation and names it `anim` in report.json.
+- [ ] No `.webp` exceeds the size cap.
+- [ ] The `.webm` is still uploaded for every test.
+- [ ] A run uploaded before this change still plays its GIF in the page.
+
+---
+
+*Findings added by: Claude (Cowork) — 2026-12-07 (animated WebP replaces GIF)*
+
+---
+
 ## Instructions for the Dashboard: Storage Clean-up Is Live — Claude Code — 2026-12-08
 
 **For Cowork to read and apply to the QA Automated Regression page (the artifact).**
