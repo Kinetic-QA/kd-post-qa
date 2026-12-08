@@ -11,6 +11,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased] - 2026-12-08
 
+### Added
+
+- **The plan now proposes sharper recordings on the results page.** PLAN.md records a tested idea, not yet built: replace each test's GIF with an animated WebP. GIF can only show 256 colours, so game thumbnails and gradients look blotchy, and it is kept small (560 px wide) to stay under the size limit. On a real Slingo UK recording, a WebP 900 px wide in full colour came out the same size (about 1 MB) and opened fine on the results page. The plan also notes what was tried and ruled out: showing the original video directly, and saving the video under a picture name.
+
 ### Changed
 
 - **"Create JIRA ticket" (Triage) now follows exactly the same rules as the JIRA Checker's bug tickets.** The two had their own copies of the rules, and they had started to drift apart. The popup now uses the JIRA Checker's own checks before anything is created, so both refuse the same things with the same message: a summary with more than three parts (any extra tag at the end, not just "TEST"), an empty section, Steps that don't open with a web address, COM instead of UK for Genting, Slingo and Spin Genie, advice wording such as "Please fix…", and no assignee. Both build the ticket for Jira the same way, and a " - " inside the page or issue wording no longer splits the title into extra parts.
