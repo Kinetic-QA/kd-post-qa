@@ -23,6 +23,7 @@
     "staging:status": "node scripts/staging.cjs status",
     "staging:branch": "node scripts/staging.cjs branch",
     "upload-results": "node upload-todays-results.cjs",
+    "retention-cleanup": "node scripts/retention-cleanup.cjs",
     "postcheck:preflight": "ts-node src/postcheck-preflight.ts",
     "report-data": "node scripts/build-report-data.cjs"
   },

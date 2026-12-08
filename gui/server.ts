@@ -2406,12 +2406,81 @@ app.post('/upload', async (req, res) => {
   notes.push(...prune.output.split(/\r?\n/).filter(Boolean));
   if (prune.code !== 0) notes.push('Uploaded fine, but old traces could not be cleared.');
 
+  // Older days of this brand that are now safely in OneDrive leave this
+  // computer; the newest 2 days per country stay for Review and Earlier Runs
+  // (Reeve, 2026-12-08). Days not in OneDrive are kept and listed.
+  const local = await runNodeScript(['scripts/prune-local-runs.cjs', '--brand', brand, ...(IS_STAGING ? ['--dry-run'] : [])]);
+  notes.push(...local.output.split(/\r?\n/).filter(Boolean));
+  if (local.code !== 0) notes.push('Uploaded fine, but older runs could not be cleared from this computer.');
+
   res.json({
     success: true,
     scopeNote,
     notes,
     output: notes.join('\n'),
   });
+});
+
+// Storage clean-up for the shared OneDrive folder (Reeve, 2026-12-08): lists
+// runs whose screenshots and videos are past the agreed rule (older than 90
+// days AND not among the newest 3 per brand + country AND not pinned with
+// .keep), and the "Safe to delete" button removes those pictures and videos.
+// report.json / data.json always stay. In STAGING this works on the staging
+// copy's own throwaway folder, never the shared one.
+type RetentionRun = { brand: string; date: string; geo: string; age: number; keepReasons: string[]; media: { path: string; bytes: number }[] };
+const { planRetention, applyRetention } = require('../scripts/retention-cleanup.cjs') as {
+  planRetention: (dataDir: string, opts: { today: string }) => { runs: RetentionRun[]; ignored: string[] };
+  applyRetention: (plan: { runs: RetentionRun[] }) => { files: number; bytes: number; failed: string[] };
+};
+const { oneDriveDataDir } = require('../helpers/onedrive-upload.cjs') as { oneDriveDataDir: () => { dir: string; staging: boolean } };
+
+function storagePlan() {
+  const { dir, staging } = oneDriveDataDir();
+  const plan = planRetention(dir, { today: localDateToken() });
+  const toClean = plan.runs.filter(r => r.media.length > 0);
+  return { dir, staging, plan, toClean };
+}
+
+app.get('/storage', (_req, res) => {
+  try {
+    const { dir, staging, plan, toClean } = storagePlan();
+    res.json({
+      folder: dir,
+      staging,
+      totalRuns: plan.runs.length,
+      pinned: plan.runs.filter(r => r.keepReasons.some(k => k.startsWith('pinned'))).map(r => `${r.brand} ${r.geo} ${r.date}`),
+      toClean: toClean.map(r => ({
+        key: `${r.brand}/${r.date}/${r.geo}`, brand: r.brand, geo: r.geo, date: r.date, age: r.age,
+        files: r.media.length, bytes: r.media.reduce((n, m) => n + m.bytes, 0),
+      })),
+    });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+app.post('/storage/clean', (req, res) => {
+  // Only runs the person saw in the list AND that are still past the rule
+  // right now are touched (the list is worked out again here, never trusted).
+  const keys = Array.isArray(req.body?.keys) ? new Set((req.body.keys as unknown[]).map(String)) : null;
+  if (!keys || keys.size === 0) {
+    res.status(400).json({ error: 'No runs were chosen. Nothing was deleted.' });
+    return;
+  }
+  try {
+    const { staging, toClean } = storagePlan();
+    const chosen = toClean.filter(r => keys.has(`${r.brand}/${r.date}/${r.geo}`));
+    const done = applyRetention({ runs: chosen });
+    res.json({
+      staging,
+      runs: chosen.length,
+      files: done.files,
+      bytes: done.bytes,
+      failed: done.failed,
+    });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
 });
 
 // Recent finished runs, rebuilt from what is on disk. The Review / Upload

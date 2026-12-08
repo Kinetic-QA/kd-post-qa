@@ -163,7 +163,7 @@ function markOnlineOnly(targets) {
   return 'Marked online-only: OneDrive removes the copy from this computer once it has finished uploading.';
 }
 
-module.exports = { uploadToOneDrive, findRunFolder, markOnlineOnly };
+module.exports = { uploadToOneDrive, findRunFolder, markOnlineOnly, oneDriveDataDir };
 
 // Command line, so the GUI can run it as a separate process (it takes minutes
 // per GEO and would otherwise freeze the GUI):

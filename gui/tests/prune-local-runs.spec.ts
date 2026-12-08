@@ -1,0 +1,95 @@
+/**
+ * Unit tests for clearing older run folders from this computer once they are
+ * in OneDrive. Builds fake folders in the temp folder only.
+ * Run with: npx playwright test -c gui/tests/playwright.config.ts prune-local-runs
+ */
+import { test, expect } from '@playwright/test';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { pruneLocalRuns } = require('../../scripts/prune-local-runs.cjs');
+
+test.describe('clear older runs from this computer', () => {
+  let tmp: string;
+  let reports: string;
+  let onedrive: string;
+  const localDay = (brand: string, geo: string, date: string) => {
+    const dir = path.join(reports, brand, geo, date, 'run-10-00-00', 'test-results');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'results.json'), '{}');
+  };
+  const inOneDrive = (brand: string, geo: string, date: string) => {
+    const dir = path.join(onedrive, brand, date, geo);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'report.json'), '{}');
+  };
+  const exists = (...p: string[]) => fs.existsSync(path.join(reports, ...p));
+
+  test.beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'prune-local-test-'));
+    reports = path.join(tmp, 'Test Reports');
+    onedrive = path.join(tmp, 'Data');
+    fs.mkdirSync(onedrive, { recursive: true });
+  });
+  test.afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  test('keeps the newest 2 days per country; clears older days that are in OneDrive', () => {
+    for (const d of ['2026-11-01', '2026-11-10', '2026-11-20', '2026-12-01']) { localDay('SC', 'UK', d); inOneDrive('SC', 'UK', d); }
+    fs.writeFileSync(path.join(reports, 'SC', 'UK', '2026-11-01.zip'), 'x');
+    const r = pruneLocalRuns({ root: reports, oneDriveDir: onedrive, brands: ['SC'] });
+    expect(r.removed.map((x: { date: string }) => x.date).sort()).toEqual(['2026-11-01', '2026-11-10']);
+    expect(exists('SC', 'UK', '2026-12-01')).toBe(true);
+    expect(exists('SC', 'UK', '2026-11-20')).toBe(true);
+    expect(exists('SC', 'UK', '2026-11-10')).toBe(false);
+    expect(exists('SC', 'UK', '2026-11-01.zip')).toBe(false);
+  });
+
+  test('never clears a day that is not in OneDrive, and lists it', () => {
+    for (const d of ['2026-11-01', '2026-11-10', '2026-11-20']) localDay('SC', 'ES', d);
+    const r = pruneLocalRuns({ root: reports, oneDriveDir: onedrive, brands: ['SC'] });
+    expect(r.removed).toEqual([]);
+    expect(r.notInOneDrive).toEqual(['SC ES 2026-11-01']);
+    expect(exists('SC', 'ES', '2026-11-01')).toBe(true);
+  });
+
+  test('a OneDrive copy for another country does not count', () => {
+    for (const d of ['2026-11-01', '2026-11-10', '2026-11-20']) localDay('SC', 'IE', d);
+    inOneDrive('SC', 'UK', '2026-11-01');
+    expect(pruneLocalRuns({ root: reports, oneDriveDir: onedrive, brands: ['SC'] }).removed).toEqual([]);
+  });
+
+  test('dry run deletes nothing; other brands and "_" folders are untouched', () => {
+    for (const d of ['2026-11-01', '2026-11-10', '2026-11-20']) { localDay('MC', 'ES', d); inOneDrive('MC', 'ES', d); localDay('SC', 'UK', d); inOneDrive('SC', 'UK', d); }
+    fs.mkdirSync(path.join(reports, 'MC', '_blob-reports', '2026-01-01'), { recursive: true });
+    const dry = pruneLocalRuns({ root: reports, oneDriveDir: onedrive, brands: ['MC'], dryRun: true });
+    expect(dry.removed).toHaveLength(1);
+    expect(exists('MC', 'ES', '2026-11-01')).toBe(true);
+    pruneLocalRuns({ root: reports, oneDriveDir: onedrive, brands: ['MC'] });
+    expect(exists('MC', 'ES', '2026-11-01')).toBe(false);
+    expect(exists('SC', 'UK', '2026-11-01')).toBe(true);
+    expect(exists('MC', '_blob-reports', '2026-01-01')).toBe(true);
+  });
+
+  test('only the latest day\'s combined report is kept; an older one goes once OneDrive has that day', () => {
+    localDay('SC', 'UK', '2026-11-20');
+    const blob = (name: string) => { fs.mkdirSync(path.join(reports, 'SC', '_blob-reports', name, 'data'), { recursive: true }); fs.writeFileSync(path.join(reports, 'SC', '_blob-reports', name, 'data', 'x.zip'), 'zz'); };
+    blob('2026-11-01-merged-html-report'); blob('2026-11-01'); blob('_merge-input-2026-11-01');
+    blob('2026-11-10-merged-html-report'); blob('2026-11-20-merged-html-report');
+    fs.mkdirSync(path.join(onedrive, 'SC', '2026-11-01'), { recursive: true });
+    fs.writeFileSync(path.join(onedrive, 'SC', '2026-11-01', 'report.json'), '{}');
+    const r = pruneLocalRuns({ root: reports, oneDriveDir: onedrive, brands: ['SC'] });
+    expect(exists('SC', '_blob-reports', '2026-11-01-merged-html-report')).toBe(false);
+    expect(exists('SC', '_blob-reports', '2026-11-01')).toBe(false);
+    expect(exists('SC', '_blob-reports', '_merge-input-2026-11-01')).toBe(false);
+    // 11-10 is not in OneDrive: kept and listed. 11-20 is the latest: kept.
+    expect(r.notInOneDrive).toContain('SC combined report 2026-11-10');
+    expect(exists('SC', '_blob-reports', '2026-11-10-merged-html-report')).toBe(true);
+    expect(exists('SC', '_blob-reports', '2026-11-20-merged-html-report')).toBe(true);
+  });
+
+  test('refuses to run without a OneDrive folder', () => {
+    localDay('SC', 'UK', '2026-11-01');
+    expect(() => pruneLocalRuns({ root: reports, oneDriveDir: path.join(tmp, 'missing'), brands: ['SC'] })).toThrow(/nothing on this computer was cleared/);
+  });
+});

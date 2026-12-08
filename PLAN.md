@@ -1555,10 +1555,10 @@ Because every `report.json` is kept, the page can show each check's result acros
 - [ ] `--keep-local` exists and defaults to off.
 - [ ] `Data/<BRAND>/<date>/report.json` holds every GEO's checks for that date.
 - [ ] Per-GEO `report.json` files are unchanged.
-- [ ] The cleanup job keeps the last 3 runs per brand + country regardless of age.
-- [ ] The cleanup job keeps anything within 90 days.
-- [ ] The cleanup job skips any run folder containing `.keep`.
-- [ ] The cleanup job removes media only, never `report.json` or `data.json`.
+- [x] The cleanup job keeps the last 3 runs per brand + country regardless of age.
+- [x] The cleanup job keeps anything within 90 days.
+- [x] The cleanup job skips any run folder containing `.keep`.
+- [x] The cleanup job removes media only, never `report.json` or `data.json`.
 - [ ] The page shows a pinned marker on runs that carry `.keep`.
 - [ ] The page shows a history strip per check, built from past `report.json` files.
 
@@ -1720,3 +1720,60 @@ connector: it returned the WebP as an image, with the page's small print legible
 ---
 
 *Findings added by: Claude (Cowork) — 2026-12-07 (animated WebP replaces GIF)*
+
+---
+
+## Instructions for the Dashboard: Storage Clean-up Is Live — Claude Code — 2026-12-08
+
+**For Cowork to read and apply to the QA Automated Regression page (the artifact).**
+Built in the repo (PR #118). Nothing below changes the data files' format; it
+changes what the page must expect to find.
+
+### What now happens to the files the page reads
+
+| File | What happens |
+|---|---|
+| `Data/data.json` | Unchanged. Still rebuilt on every upload, still the last 30 run-days. |
+| `Data/<BRAND>/<date>/report.json` and `Data/<BRAND>/<date>/<GEO>/report.json` | **Never deleted.** Every past run's results stay forever. |
+| Screenshots (`shot`), GIFs (`gif`), WebPs (`anim`) and recordings (`video`) in `Data/<BRAND>/<date>/<GEO>/` | Can be deleted from a run, but only when **all three** are true: the run is older than 90 days, it is not one of the newest 3 runs for that brand + country, and its folder has no `.keep` file. Deletion only happens when Reeve presses **Safe to delete** in the QA Test Center GUI (Dashboard → OneDrive Storage), or runs `npm run retention-cleanup -- --apply`. Never automatically. |
+| `.keep` in `Data/<BRAND>/<date>/<GEO>/` | Marks a pinned run. Its first line is a label, e.g. `GC 2.9 release baseline`. A pinned run is never cleaned. |
+
+So an old `report.json` can still name a `shot`, `gif`, `anim` or `video` file
+that **no longer exists** next to it. That is expected, not an error.
+
+### What the page must do
+
+1. **Missing media is normal.** When a check's `shot` / `gif` / `anim` / `video`
+   file cannot be read, do not show an error, a broken image or an empty frame.
+   Show one plain line in its place:
+   *"Screenshots and recordings for this run were removed after 90 days. The results below are kept."*
+   Still show the check's status, steps, timings and error message from `report.json`.
+2. **Pinned runs.** If a run folder has a `.keep` file, show a small marker on
+   that run (for example a pin icon with the label from the file's first line),
+   so it is obvious which runs are kept on purpose as release baselines.
+3. **Release-to-release comparison is the main use.** The team compares the
+   newest run with earlier ones to see whether an issue from the last release
+   (for example GC 2.9) is fixed in the new one (GC 3.0). Build this from the
+   per-run `report.json` files, not from `data.json`, because `data.json` only
+   covers the last 30 run-days. This is the "history strip" already in this
+   plan's definition of done ("Upload Then Delete, and the Combined Report",
+   2026-12-04):
+   > `FF-01 Feedback form` - 4 Dec passed - 23 Nov failed - 2 Oct passed
+   For each check on the latest run, list the same check (`id`, same GEO) in
+   earlier runs of that brand, newest first. Make it easy to see "failed before,
+   passes now" (fixed) and "passed before, fails now" (new regression).
+4. **Don't depend on the PC.** The page must never need anything from the
+   tester's computer: older run folders are now cleared from `Test Reports/` once
+   they are in OneDrive (the newest 2 days per country stay on the PC for the
+   GUI's Review). OneDrive is the only long-term copy.
+
+### Definition of done (page)
+
+- [ ] A run whose media was removed shows the plain "removed after 90 days" line, no broken images or errors, and still shows its results.
+- [ ] Runs with `.keep` show a pinned marker with their label.
+- [ ] For each check on the latest run, earlier results of the same check + GEO are shown newest first, read from past `report.json` files (not limited to 30 days).
+- [ ] "Fixed since the last run" and "new failure since the last run" are easy to spot.
+
+---
+
+*Instructions added by: Claude Code — 2026-12-08 (storage clean-up, PR #118)*
