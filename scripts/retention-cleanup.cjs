@@ -6,9 +6,10 @@
 // A run keeps its screenshots, GIFs, WebPs and recordings while ANY of these is true:
 //   - it is one of the newest 3 runs for its brand + country, whatever its age;
 //   - it is 90 days old or newer;
-//   - its folder holds a ".keep" pin file (a release baseline).
-// Otherwise its media is deleted. report.json, data.json, .keep and every
-// other non-media file are never touched, so every past run stays readable.
+//   - it is pinned as a release baseline: its folder holds keep.txt (or the
+//     older ".keep"), see helpers/run-pin.cjs.
+// Otherwise its media is deleted. report.json, data.json, the pin files and
+// every other non-media file are never touched, so every past run stays readable.
 //
 // Default is a DRY RUN: it only lists what would go. Add --apply to delete.
 //
@@ -24,7 +25,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const PIN_FILE = '.keep';
+const { readPin } = require('../helpers/run-pin.cjs');
+
+const PIN_FILE = 'keep.txt';
 const MEDIA_EXT = new Set(['.png', '.gif', '.webp', '.webm', '.jpg', '.jpeg']);
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -80,8 +83,9 @@ function planRetention(dataDir, { today, keepLast = 3, keepDays = 90 } = {}) {
   }
   for (const r of runs) {
     if (r.age <= keepDays) r.keepReasons.push(`${r.age} days old`);
-    if (fs.existsSync(path.join(r.dir, PIN_FILE))) {
-      const label = fs.readFileSync(path.join(r.dir, PIN_FILE), 'utf8').trim().split(/\r?\n/)[0];
+    const pin = readPin(r.dir);
+    if (pin) {
+      const label = pin.label;
       r.keepReasons.push(`pinned${label ? `: ${label}` : ''}`);
     }
     if (r.keepReasons.length === 0) r.media = mediaFiles(r.dir);

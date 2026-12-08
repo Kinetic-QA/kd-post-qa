@@ -41,7 +41,7 @@ flowchart TD
     C -->|"No folder dated today\nfor any brand"| D["Report: nothing to upload\n(check the date / rerun)"]
     C -->|"One or more brands found"| E["node dashboard/build-data.cjs\n(rebuild dashboard/public/data.json)"]
     E --> F["For each brand: helpers/onedrive-upload.cjs\nbuild every GEO's files in a temp folder"]
-    F --> G["Empty each GEO folder in OneDrive\n(keeping .keep) and copy the new files in"]
+    F --> G["Empty each GEO folder in OneDrive\n(keeping keep.txt) and copy the new files in"]
     G --> H["Write the combined day report\nand Data/data.json"]
     H --> I["scripts/prune-passed-traces.cjs\nclear passed/skipped traces locally"]
     I --> J["Claude reports back:\nbrands uploaded + space freed"]
@@ -59,7 +59,7 @@ flowchart TD
           shot-*.png                <- every screenshot
           *.webm                    <- every recording (full quality)
           *.gif                     <- the same recordings as GIFs (kept under 3.5 MB)
-          .keep                     <- optional: pins a release baseline, never removed
+          keep.txt                  <- optional: pins a release baseline (first line = label), never removed
 ```
 
 Re-uploading the same brand, date and country replaces that country's folder
@@ -84,9 +84,12 @@ Re-uploading the same brand, date and country replaces that country's folder
 - It does not upload traces.
 - It only deletes from this computer after the upload succeeded: the traces
   of passed/skipped tests (`--keep-traces` to skip), and older day folders of
-  that brand that are already in OneDrive, keeping the newest 2 days per
+  that brand that are already in OneDrive, keeping the newest 3 runs per
   country so Review, Triage and Earlier Runs still work (`--keep-local` to
-  skip; `scripts/prune-local-runs.cjs`). Days not in OneDrive are kept.
+  skip; `scripts/prune-local-runs.cjs`). Days not in OneDrive are kept, and so
+  is any run among the newest 3 in OneDrive whose screenshots and recordings
+  are only on this computer (runs migrated before November 2026 went to
+  OneDrive as results only).
 - It does not upload to Netlify any more.
 
 ## First-time setup on a new machine
@@ -124,11 +127,11 @@ screenshots, GIFs, WebPs and recordings while **any** of these is true:
 
 - it is one of the newest 3 runs for that brand + country, however old;
 - it is 90 days old or newer;
-- its folder holds a `.keep` file (a pinned release baseline; the file's
+- its folder holds a `keep.txt` file (a pinned release baseline; the file's
   first line is its label, e.g. `GC 2.1 release baseline`).
 
 Otherwise only its pictures and videos are deleted. `report.json`,
-`data.json`, `.keep` and any other file are never touched, so every past run
+`data.json`, the pin file and any other file are never touched, so every past run
 can still be read on the page. Folders that are not `Data/<BRAND>/<date>/<GEO>/`
 (like the old `_combined-...` folder) are left alone.
 

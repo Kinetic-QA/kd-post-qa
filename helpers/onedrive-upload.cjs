@@ -11,7 +11,7 @@
 // Order matters, so a failure never leaves a half-written folder:
 //   1. every GEO's files are built in a local temporary folder first;
 //   2. only when all of them built, each GEO folder in OneDrive is cleared
-//      (keeping a ".keep" pin file) and the new files copied in. Clearing
+//      (keeping a keep.txt / ".keep" pin file) and the new files copied in. Clearing
 //      first stops files from an older upload of the same run, under other
 //      names, being left behind with nothing pointing at them.
 //
@@ -27,7 +27,7 @@ const { findRunFolder } = require('./run-folders.cjs');
 const { isStaging, ROOT } = require('./staging.cjs');
 const { buildRun, combine } = require('../scripts/build-report-data.cjs');
 
-const PIN_FILE = '.keep';
+const { PIN_FILES, readPin } = require('./run-pin.cjs');
 
 function oneDriveDataDir() {
   if (isStaging()) {
@@ -58,13 +58,26 @@ function geosForDate(reportsRoot, brand, date) {
   return { ready: withDate.filter(hasResults), notReady: withDate.filter(g => !hasResults(g)) };
 }
 
-// Empties a GEO folder but keeps its ".keep" pin (a pinned release baseline).
+// Empties a GEO folder but keeps its pin file (keep.txt / .keep, a pinned
+// release baseline).
 function clearKeepingPin(dir) {
   if (!fs.existsSync(dir)) return;
   for (const name of fs.readdirSync(dir)) {
-    if (name === PIN_FILE) continue;
+    if (PIN_FILES.includes(name)) continue;
     fs.rmSync(path.join(dir, name), { recursive: true, force: true });
   }
+}
+
+// A pinned run's label goes into its report.json as "pin", so the results page
+// shows the pin with no extra fetch (the page cannot read ".keep" at all).
+function stampPin(geoDir) {
+  const pin = readPin(geoDir);
+  const reportPath = path.join(geoDir, 'report.json');
+  if (!pin || !fs.existsSync(reportPath)) return null;
+  const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+  report.pin = pin.label || 'Pinned release baseline';
+  fs.writeFileSync(reportPath, JSON.stringify(report));
+  return report.pin;
 }
 
 /**
@@ -113,6 +126,8 @@ function uploadToOneDrive({ brand, date, reportFolders = null, reportsRoot = pat
       fs.mkdirSync(dest, { recursive: true });
       clearKeepingPin(dest);
       fs.cpSync(path.join(work, geo), dest, { recursive: true });
+      const pin = stampPin(dest);
+      if (pin) log.push(`${geo}: pinned run ("${pin}") — kept as a release baseline`);
     }
 
     // 3. The whole day in one file, from every GEO folder now in OneDrive

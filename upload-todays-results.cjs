@@ -94,7 +94,8 @@ function run(cmd, extraEnv = {}) {
       for (const line of prunePassedTraces({ root: TEST_REPORTS, brand, date: dateStr, dryRun: staging }).log) console.log(line);
     }
     // Older days of this brand that are now in OneDrive leave this computer;
-    // the newest 2 days per country stay (Reeve, 2026-12-08).
+    // the newest 3 runs per country stay, and so does any run whose only
+    // screenshots and recordings are on this computer (2026-12-08).
     if (!keepLocal) {
       try {
         const local = pruneLocalRuns({ root: TEST_REPORTS, oneDriveDir: oneDriveDataDir().dir, brands: [brand], dryRun: staging });

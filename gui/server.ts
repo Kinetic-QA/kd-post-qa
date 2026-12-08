@@ -2407,7 +2407,8 @@ app.post('/upload', async (req, res) => {
   if (prune.code !== 0) notes.push('Uploaded fine, but old traces could not be cleared.');
 
   // Older days of this brand that are now safely in OneDrive leave this
-  // computer; the newest 2 days per country stay for Review and Earlier Runs
+  // computer; the newest 3 runs per country stay for Review and Earlier Runs, and so does
+  // any run whose only screenshots and recordings are on this computer
   // (Reeve, 2026-12-08). Days not in OneDrive are kept and listed.
   const local = await runNodeScript(['scripts/prune-local-runs.cjs', '--brand', brand, ...(IS_STAGING ? ['--dry-run'] : [])]);
   notes.push(...local.output.split(/\r?\n/).filter(Boolean));
@@ -2424,7 +2425,7 @@ app.post('/upload', async (req, res) => {
 // Storage clean-up for the shared OneDrive folder (Reeve, 2026-12-08): lists
 // runs whose screenshots and videos are past the agreed rule (older than 90
 // days AND not among the newest 3 per brand + country AND not pinned with
-// .keep), and the "Safe to delete" button removes those pictures and videos.
+// keep.txt / .keep), and the "Safe to delete" button removes those pictures and videos.
 // report.json / data.json always stay. In STAGING this works on the staging
 // copy's own throwaway folder, never the shared one.
 type RetentionRun = { brand: string; date: string; geo: string; age: number; keepReasons: string[]; media: { path: string; bytes: number }[] };
