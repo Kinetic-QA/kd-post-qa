@@ -1972,3 +1972,135 @@ OneDrive, and failed/flaky runs keep theirs.
 ---
 
 *Reply added by: Claude Code — 2026-12-08 (pins + media-safe local clean-up)*
+
+---
+
+## Back-fill: Pictures for Older Runs — Claude Code — 2026-12-08
+
+**For Cowork. Built in the repo (`scripts/backfill-media.cjs`); runs after this merges, with Reeve's go.**
+
+Reeve approved back-filling screenshots and recordings for the runs that went
+to OneDrive as results only, but **only for runs the keep rule still protects**
+(newest 3 per brand + country, 90 days or newer, or pinned). Back-filling runs
+past the rule would be removed again by the retention clean-up.
+
+Dry run on 2026-12-08: **80 runs, about 6.8 GB of recordings and screenshots
+plus a GIF of each recording**, about 1 minute per run. Brands: GC, I36, LMS,
+LP, MC, PC, PSC, PSL, SC, SG, SNG, ZI. That includes the brands whose page shows
+no pictures at all today (I36, LMS, LP, PSC, PSL, SG, ZI).
+
+### What changes in a back-filled run's report.json
+
+- Rows gain `shot` / `shots` / `video` / `gif`, the same fields a normal upload
+  writes. **No `anim` (WebP)** — the WebP switch in this plan is not built in
+  the repo yet, so a back-filled run has GIFs like every other upload.
+- `"reportOnly": true` is **removed**.
+- `"mediaBackfilled": "2026-12-08"` is **added** at the top level (the date it ran).
+- Nothing else changes. Every row is checked against the existing results
+  (same check, status and exact duration) and the whole run is skipped if any
+  row differs. `data.json`, pins and other runs are not touched.
+- If the day has a combined `Data/<BRAND>/<date>/report.json`, it is rebuilt so
+  it names the files too.
+
+### What the page should do
+
+- Treat a run with `mediaBackfilled` like any other run with media.
+- If the page reads `reportOnly` to decide "results only, no pictures", it
+  will now be absent on back-filled runs. That is correct.
+- Optional: a small note on a back-filled run ("Pictures added on 8 Dec 2026
+  from the tester's computer"), if that helps explain why an August run
+  suddenly has screenshots.
+
+---
+
+## Request: a Knowledge-Base Page on How Our Retention Works — Claude Code — 2026-12-08
+
+**For Cowork. Reeve asked for this.**
+
+Please write a knowledge-base page that explains, in detail but in
+**non-technical, plain language**, how we keep and clear test results,
+screenshots and recordings. The audience is the QA team and managers, people
+who use the results page and the QA Test Center but don't read code. Use
+everyday words, short sections, a few concrete examples, and a short FAQ. No
+file paths or commands in the main text. Put any technical detail in a small
+"For whoever maintains this" section at the end.
+
+**Where:** ask Reeve where it should live (for example a page in the QA
+Knowledge Base on Confluence). Draft it and show Reeve first. Nothing is
+published without his OK.
+
+### The facts it must get right (all agreed and built as of 2026-12-08)
+
+**Three places things live**
+1. **The tester's computer** (the QA Test Center's "Test Reports" folder). This
+   is a working copy, used by Review, Triage and Earlier Runs in the QA Test Center.
+2. **The shared OneDrive folder** ("QA Automated Regression / Data"). This is the
+   long-term home that the results page reads.
+3. **The results page**. It only reads from OneDrive, never from anyone's computer.
+
+**What each run is made of**
+- **Results**: pass/fail for every check, its steps, timings and the error
+  message. Small, about 45 KB a run.
+- **Screenshots and recordings**: the pictures and videos (plus a GIF of each
+  video, which the page can play). Large.
+- **Traces**: a detailed technical recording of a test, only useful when a test
+  fails. They are never uploaded and stay only on the tester's computer.
+
+**Rule 1: results are kept forever.** Every run's results stay in OneDrive
+permanently, so any release can always be compared with any earlier one, for
+example "this check failed in GC 2.9 and passes in GC 3.0".
+
+**Rule 2: screenshots and recordings in OneDrive are kept while any one of these is true**
+- the run is one of the **3 newest** for that brand and country (however old);
+- the run is **90 days old or newer**;
+- the run is **pinned** as a release baseline.
+
+Only when none is true can its pictures and videos be removed, and only when
+someone presses **"Safe to delete"** in the QA Test Center (Dashboard → OneDrive
+Storage). It is never automatic. The results stay, and the page then shows one
+plain line: "Screenshots and recordings for this run were removed after 90
+days to save space. The results below are kept."
+
+**Rule 3: pinning a release baseline.** A run can be pinned (today by adding a
+small `keep.txt` note with a label such as "GC 2.9 release baseline" to that
+run's OneDrive folder). A pinned run keeps its pictures forever and shows a 📌
+on the page. First pin: Slingo UK, 12 Aug 2026, "SC first live release baseline".
+
+**Rule 4: the tester's computer is tidied automatically after each upload**
+(the Upload button or "Done Today's test"), for the brand just uploaded:
+- each country keeps its **3 newest runs** on the computer, so Review and
+  Earlier Runs still work for them;
+- an older run is removed from the computer **only if it is safe**: its
+  results are in OneDrive, and either its pictures are in OneDrive too, or it
+  is past Rule 2 anyway (and not pinned);
+- a run whose **only copy of its pictures is on the computer**, and which
+  Rule 2 still protects, is **kept** and listed in the upload message;
+- a run that was **never uploaded** is never removed, and never uploaded
+  without being asked;
+- passed and skipped tests' **traces** are removed after the upload; failed and
+  flaky tests keep theirs (the QA Test Center's Review reads them to spot site errors).
+
+**What the upload does NOT do:** it only sends the run that was just done, for
+that brand. It never uploads older runs or other brands.
+
+**History, so the numbers make sense**
+- Runs from August to October 2026 were moved to OneDrive as **results only**.
+  Their pictures stayed on Reeve's computer. On 8 Dec 2026 a **back-fill**
+  added the pictures for the runs Rule 2 still protects (about 80 runs).
+- On 8 Dec 2026 the first clean-up freed about **131 GB** on Reeve's computer
+  (291 GB → 160 GB): 78.6 GB of old traces and 52.6 GB of older run folders
+  whose results were already in OneDrive.
+- Expected OneDrive size with these rules: roughly 12 brands × 3 countries ×
+  3 runs × about 250 MB ≈ 27 GB, under 3% of the 1 TB space.
+
+**Good FAQ questions to answer**
+- "If pictures are removed, can I still see whether a check passed?" (Yes, results are kept forever.)
+- "How do I keep an old release's pictures forever?" (Pin it.)
+- "Why can't I open an old run in Review any more?" (Only the 3 newest per country stay on the computer. Use the results page.)
+- "Does uploading today's run upload my old runs too?" (No.)
+- "Can anything be deleted without someone pressing a button?" (On OneDrive, no. On the computer, only copies that are safe, as in Rule 4.)
+- "What happens if my computer breaks?" (Anything already uploaded is safe in OneDrive. Runs never uploaded are lost.)
+
+---
+
+*Added by: Claude Code — 2026-12-08 (back-fill + knowledge-base request)*
