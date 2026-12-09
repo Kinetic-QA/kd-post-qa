@@ -5,9 +5,10 @@ This explains how the automatic upload works when you tell Claude
 remember any file paths — Claude figures all of that out from what's actually
 on disk.
 
-Since 2026-12-04 results go to the **shared OneDrive folder** that the QA
-Automated Regression page reads. Netlify is no longer uploaded to; the old
-Netlify site stays online with the history it already has.
+Results go to the **shared OneDrive folder** that the QA Automated Regression
+page reads. Each upload also refreshes `Data/data.json` (what the page shows)
+and `Data/history.json` (every run so far, so an upload from any computer
+builds on what is already there instead of replacing it).
 
 ## What it does, in plain terms
 
@@ -21,6 +22,8 @@ tell Claude "Done Today's test," it:
    OneDrive folder: a small `report.json`, every screenshot, every recording,
    and a GIF of each recording (the page can show GIFs; OneDrive won't play
    videos inside the page).
+   It also copies that run's Excel workbook to its own folder,
+   `Excel Reports/<date>/`, next to `Data`.
 4. Clears the bulky "trace" recordings of tests that passed or were skipped
    from this computer. Failed and flaky tests keep theirs.
 5. Marks the uploaded files "online-only", so once OneDrive has sent them to
@@ -50,8 +53,12 @@ flowchart TD
 ### Where the files go
 
 ```
+...\QA Files - Shared\QA Automated Regression\Excel Reports\<date>\
+  <BRAND>-<date>-HH-MM-SS.xlsx      <- the run's Excel workbook (one folder per date)
+
 <ONEDRIVE_QA_DIR>  (= ...\QA Files - Shared\QA Automated Regression\Data)
   data.json                         <- the overall results, same path every time
+  history.json                      <- every run so far; the next upload builds on it
   <BRAND>/<date>/
       report.json                   <- every country of that day in one file
       <GEO>/
@@ -90,7 +97,6 @@ Re-uploading the same brand, date and country replaces that country's folder
   is any run among the newest 3 in OneDrive whose screenshots and recordings
   are only on this computer (runs migrated before November 2026 went to
   OneDrive as results only).
-- It does not upload to Netlify any more.
 
 ## First-time setup on a new machine
 

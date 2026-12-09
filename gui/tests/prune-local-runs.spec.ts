@@ -77,7 +77,7 @@ test.describe('clear older runs from this computer', () => {
     expect(exists('MC', '_blob-reports', '2026-01-01')).toBe(true);
   });
 
-  test('only the latest day\'s combined report is kept; an older one goes once OneDrive has that day', () => {
+  test('old combined reports go once OneDrive has that day, the latest day included (no longer made)', () => {
     localDay('SC', 'UK', '2026-11-20');
     const blob = (name: string) => { fs.mkdirSync(path.join(reports, 'SC', '_blob-reports', name, 'data'), { recursive: true }); fs.writeFileSync(path.join(reports, 'SC', '_blob-reports', name, 'data', 'x.zip'), 'zz'); };
     blob('2026-11-01-merged-html-report'); blob('2026-11-01'); blob('_merge-input-2026-11-01');
@@ -88,10 +88,46 @@ test.describe('clear older runs from this computer', () => {
     expect(exists('SC', '_blob-reports', '2026-11-01-merged-html-report')).toBe(false);
     expect(exists('SC', '_blob-reports', '2026-11-01')).toBe(false);
     expect(exists('SC', '_blob-reports', '_merge-input-2026-11-01')).toBe(false);
-    // 11-10 is not in OneDrive: kept and listed. 11-20 is the latest: kept.
+    // 11-10 and 11-20 are not in OneDrive: kept and listed.
     expect(r.notInOneDrive).toContain('SC combined report 2026-11-10');
+    expect(r.notInOneDrive).toContain('SC combined report 2026-11-20');
     expect(exists('SC', '_blob-reports', '2026-11-10-merged-html-report')).toBe(true);
-    expect(exists('SC', '_blob-reports', '2026-11-20-merged-html-report')).toBe(true);
+    // Once OneDrive has the latest day too, it goes like any other.
+    inOneDrive('SC', 'UK', '2026-11-20');
+    pruneLocalRuns({ root: reports, oneDriveDir: onedrive, brands: ['SC'], today: TODAY });
+    expect(exists('SC', '_blob-reports', '2026-11-20-merged-html-report')).toBe(false);
+  });
+
+  test('Excel workbooks: newest dates stay, older ones go only when OneDrive has the same file', () => {
+    localDay('SC', 'UK', '2026-12-01');
+    const combined = path.join(tmp, 'combined-reports');
+    fs.mkdirSync(combined, { recursive: true });
+    const book = (name: string, body = 'xlsx') => fs.writeFileSync(path.join(combined, name), body);
+    const inExcelReports = (date: string, name: string, body = 'xlsx') => {
+      const dir = path.join(tmp, 'Excel Reports', date);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, name), body);
+    };
+    for (const d of ['2026-11-01', '2026-11-10', '2026-11-20', '2026-11-25']) book(`SC-${d}-10-00-00.xlsx`);
+    book('SC-2026-11-25-12-30-00.xlsx');
+    book('MC-2026-11-01-10-00-00.xlsx');
+    book('sc-combined-2026-08-12.xlsx');
+    inExcelReports('2026-11-01', 'SC-2026-11-01-10-00-00.xlsx');
+    inExcelReports('2026-11-10', 'SC-2026-11-10-10-00-00.xlsx', 'different size');
+    const r = pruneLocalRuns({ root: reports, oneDriveDir: onedrive, brands: ['SC'], keep: 2, today: TODAY });
+    const ex = (n: string) => fs.existsSync(path.join(combined, n));
+    // In OneDrive with the same size: cleared.
+    expect(ex('SC-2026-11-01-10-00-00.xlsx')).toBe(false);
+    // OneDrive copy differs, or no copy: kept and listed.
+    expect(ex('SC-2026-11-10-10-00-00.xlsx')).toBe(true);
+    expect(r.notInOneDrive).toContain('SC workbook SC-2026-11-10-10-00-00.xlsx');
+    // Newest 2 dates (both 11-25 workbooks count as one date) stay.
+    expect(ex('SC-2026-11-20-10-00-00.xlsx')).toBe(true);
+    expect(ex('SC-2026-11-25-10-00-00.xlsx')).toBe(true);
+    expect(ex('SC-2026-11-25-12-30-00.xlsx')).toBe(true);
+    // Another brand and old-style names are left alone.
+    expect(ex('MC-2026-11-01-10-00-00.xlsx')).toBe(true);
+    expect(ex('sc-combined-2026-08-12.xlsx')).toBe(true);
   });
 
   test('keeps a run whose only screenshots and recordings are on this computer', () => {

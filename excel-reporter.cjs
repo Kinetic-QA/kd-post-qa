@@ -128,14 +128,6 @@ class ExcelReporter {
       // "failed once, passed on retry") — the Status column should say the
       // same thing the native report does instead of just "PASSED".
       outcome: test.outcome(),
-      // test.id is Playwright's own hash of file+title+project — the same
-      // id the HTML report's "Copy link" button puts in its
-      // "#?testId=<id>" deep link, so this reproduces that link without
-      // needing to open the report itself. Prefixed with the NETLIFY_BASE_URL
-      // sentinel (not a real URL) because the report isn't deployed yet at
-      // write time — deploy-reports.cjs replaces the sentinel with the real
-      // Netlify URL once the report is actually live.
-      testId: test.id,
     });
   }
 
@@ -494,7 +486,7 @@ class ExcelReporter {
     });
 
     const headerRow = summary.length + 2;
-    const headers = ['Test File', 'Test Name', 'Status', 'Duration (s)', 'What Went Wrong', 'Technical Details', 'Side Note (Self-Healed Glitch / Flaky Retry)', 'Shareable Report Link'];
+    const headers = ['Test File', 'Test Name', 'Status', 'Duration (s)', 'What Went Wrong', 'Technical Details', 'Side Note (Self-Healed Glitch / Flaky Retry)', 'OneDrive Folder'];
     const hr = ws.getRow(headerRow);
     headers.forEach((h, i) => {
       const cell = hr.getCell(i + 1);
@@ -517,22 +509,21 @@ class ExcelReporter {
       const testLabel = r.retried
         ? `${r.test} (${r.status === 'passed' ? 'passed after retry' : 'failed even after retry'})`
         : r.test;
-      // deploy-reports.cjs finds this by its NETLIFY_BASE_URL sentinel and
-      // swaps it for the real site URL once the report's actually deployed —
-      // see the testId comment in onTestEnd for why the path itself
-      // (<geo>/index.html#?testId=<id>) is stable ahead of that.
-      const shareLink = r.testId ? `NETLIFY_BASE_URL/${r.geo}/index.html#?testId=${r.testId}` : '';
+      // Where this run's results, screenshots and recordings go once it is
+      // uploaded: Data/<BRAND>/<date>/<GEO> in the shared OneDrive folder
+      // (helpers/onedrive-upload.cjs). Mobile rows share their GEO's folder.
+      const oneDriveFolder = `Data/${(process.env.TEST_BRAND || 'SC').toUpperCase()}/${require('./helpers/run-token.cjs').localDateToken()}/${r.geo.replace(/-mobile$/, '')}`;
       // Matches Playwright's own report, which shows "flaky" as its own
       // outcome rather than folding a failed-then-retried-passed test into
       // plain "PASSED" — see the outcome comment in onTestEnd.
       const displayStatus = r.outcome === 'flaky' ? 'flaky' : r.status;
-      const vals = [r.file, testLabel, statusLabels[displayStatus] || displayStatus.toUpperCase(), r.duration_s, r.error, r.errorRaw, r.note || '', shareLink];
+      const vals = [r.file, testLabel, statusLabels[displayStatus] || displayStatus.toUpperCase(), r.duration_s, r.error, r.errorRaw, r.note || '', oneDriveFolder];
       const border = { top: { style: 'thin', color: { argb: 'FFD0D0D0' } }, bottom: { style: 'thin', color: { argb: 'FFD0D0D0' } }, left: { style: 'thin', color: { argb: 'FFD0D0D0' } }, right: { style: 'thin', color: { argb: 'FFD0D0D0' } } };
       vals.forEach((val, ci) => {
         const cell = dr.getCell(ci + 1);
         if (ci === 7 && val) {
-          cell.value = { text: 'View Result', hyperlink: val };
-          cell.font = { name: 'Arial', size: 10, underline: true, color: { argb: 'FF0563C1' } };
+          cell.value = val;
+          cell.font = { name: 'Arial', size: 10 };
           cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: shade } };
           cell.alignment = { horizontal: 'center', vertical: 'middle' };
           cell.border = border;

@@ -2104,3 +2104,36 @@ that brand. It never uploads older runs or other brands.
 ---
 
 *Added by: Claude Code — 2026-12-08 (back-fill + knowledge-base request)*
+
+---
+
+## Instructions for the Dashboard: Netlify Removed, History Lives in OneDrive — Claude Code — 2026-12-09
+
+**For Cowork to read and apply to the QA Automated Regression page (the artifact).**
+Built in the repo on branch `chore/remove-netlify`. Nothing on the Netlify site is
+used any more, by the upload or by the page.
+
+### What changed in the files the page reads
+
+| File | Change |
+|---|---|
+| `Data/data.json` | Same shape. Only `reportUrl` changed: it used to be a Netlify path (`/reports/<BRAND>/<date>/<GEO>/index.html`). It is now the run's OneDrive results file **relative to `Data/`**: `<BRAND>/<date>/<GEO>/report.json`. Older entries carried over from history may still hold the old Netlify path until that run is uploaded again. |
+| `Data/history.json` | **New.** Every run and every test (not only the last 30 run-days), rebuilt and copied on every upload. The next upload, from any computer, builds on it, so it replaces the Netlify site's `history.json`. The page may read it, but does not have to. |
+
+### What the page must do
+
+1. **No Netlify links or fallbacks.** Remove any link to `qa-automated-regression-results.netlify.app` and any "open on Netlify when there is no OneDrive report" fallback. A run with no OneDrive report shows its numbers only, with no report link.
+2. **Treat `reportUrl` as a path inside `Data/`.** Ignore a `reportUrl` that starts with `/reports/` (old Netlify value).
+
+### Open items (shared list for Cowork and Claude Code)
+
+- [ ] **A teammate opens the results page** and confirms it loads for someone other than Reeve. Reeve will do this after the ES regression on 2026-12-09.
+- [x] **The 37 older August runs.** Checked 2026-12-09: 24 were short one-off re-checks (2-8 recordings each) whose full runs of the same dates are already in OneDrive; deleted (3.8 GB). Kept: **PC CA, IE and SE of 2026-08-26**, the only full Prime Casino runs for those countries. OneDrive only has a 2-spec results-only summary for that day. They have an HTML report but no `results.json`, so they cannot be uploaded as they are.
+- [x] **Move off Netlify.** Upload code, Excel report and staging no longer use or mention Netlify (this entry). The Netlify site itself can be switched off whenever Reeve decides; nothing reads it now.
+- [ ] **Seed `Data/history.json` once** from the live computer's `dashboard/public/history.json` when this branch goes live, so the first upload on the new code starts from the full history, not only the last 30 days.
+
+Reyn's JIRA Checker items are his own and are not on this list.
+
+---
+
+*Instructions added by: Claude Code — 2026-12-09 (Netlify removal)*

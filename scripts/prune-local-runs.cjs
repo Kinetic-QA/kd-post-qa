@@ -16,11 +16,13 @@
 //     so for brands run once (I36, LMS, LP, PSC, PSL, SG, ZI) the local folder is
 //     the only visual record.
 // A loose "<date>.zip" next to a deleted day folder (an old archive of that same
-// day) goes with it. Of the brand's combined multi-country reports
-// (_blob-reports/<date>...) only the latest day is kept; an older one goes once
-// OneDrive has that day's results and none of that day's countries is a run
-// whose only screenshots and recordings are on this computer and whose own
-// run folder is not staying here.
+// day) goes with it. Old combined multi-country reports (_blob-reports/<date>...,
+// no longer made since 2026-12-09) go once OneDrive has that day's results and
+// none of that day's countries is a run whose only screenshots and recordings
+// are on this computer and whose own run folder is not staying here.
+// The brand's Excel workbooks (combined-reports/<BRAND>-<date>-HH-MM-SS.xlsx)
+// follow the run folders: the newest `keep` dates stay, an older one goes once
+// OneDrive has the same file in "Excel Reports/<date>/" (helpers/onedrive-excel.cjs).
 // Other "_" folders (such as _triage) are left alone.
 //
 // Usage:
@@ -38,6 +40,7 @@ const EXCLUDE_BRANDS = new Set(['TESTORDER']);
 const RECORDING_EXT = /\.(webp|gif|webm)$/i;
 const { readPin } = require('../helpers/run-pin.cjs');
 const { ageInDays } = require('./retention-cleanup.cjs');
+const { excelInOneDrive } = require('../helpers/onedrive-excel.cjs');
 
 // OneDrive's retention rule (scripts/retention-cleanup.cjs) keeps the media of
 // the newest 3 runs per brand + country, of anything 90 days old or newer, and
@@ -74,7 +77,7 @@ function hasRecordings(dir) {
  * Works out (and unless dryRun, does) the local clean-up.
  * @returns {{ removed: {brand:string,geo:string,date:string,paths:string[],bytes:number}[], notInOneDrive: string[], onlyMediaCopy: string[], failed: string[], bytes: number, log: string[] }}
  */
-function pruneLocalRuns({ root, oneDriveDir, brands = null, keep = 3, dryRun = false, today = localToday() }) {
+function pruneLocalRuns({ root, oneDriveDir, brands = null, keep = 3, dryRun = false, today = localToday(), combinedDir = path.join(path.dirname(root), 'combined-reports') }) {
   if (!(keep >= 1)) throw new Error('keep must be at least 1');
   if (!oneDriveDir || !fs.existsSync(oneDriveDir)) throw new Error(`OneDrive folder not found (${oneDriveDir || 'not set'}), so nothing on this computer was cleared.`);
   const removed = [];
@@ -141,9 +144,34 @@ function pruneLocalRuns({ root, oneDriveDir, brands = null, keep = 3, dryRun = f
       }
     }
 
-    // Combined multi-country reports (_blob-reports/<date>...): only the
-    // brand's latest day is kept, the one the GUI links after a multi-country
-    // run (Reeve, 2026-12-08). An older day's goes once OneDrive has that day's
+    // Excel workbooks of this brand: the newest `keep` dates stay for the GUI.
+    const bookRe = new RegExp(`^${brand}-(\\d{4}-\\d{2}-\\d{2})-\\d{2}-\\d{2}-\\d{2}\\.xlsx$`, 'i');
+    const books = fs.existsSync(combinedDir)
+      ? fs.readdirSync(combinedDir).map(n => ({ n, m: n.match(bookRe) })).filter(b => b.m)
+      : [];
+    const bookDates = [...new Set(books.map(b => b.m[1]))].sort().reverse();
+    for (const { n, m } of books) {
+      if (bookDates.indexOf(m[1]) < keep) continue;
+      const file = path.join(combinedDir, n);
+      if (!excelInOneDrive(file, oneDriveDir)) {
+        notInOneDrive.push(`${brand} workbook ${n}`);
+        continue;
+      }
+      const size = dirSize(file);
+      if (!dryRun) {
+        try {
+          fs.rmSync(file, { force: true });
+        } catch (err) {
+          failed.push(`${brand} workbook ${n}: ${err.message}`);
+          continue;
+        }
+      }
+      removed.push({ brand, geo: 'workbook', date: n, paths: [file], bytes: size });
+      bytes += size;
+    }
+
+    // Old combined multi-country reports (_blob-reports/<date>...), no longer
+    // made since 2026-12-09: a day's goes once OneDrive has that day's
     // results, unless one of its countries is a run whose only screenshots and
     // recordings are on this computer (the combined report holds copies too).
     const blobDir = path.join(brandDir, '_blob-reports');
@@ -155,9 +183,7 @@ function pruneLocalRuns({ root, oneDriveDir, brands = null, keep = 3, dryRun = f
       if (!byDate.has(m[1])) byDate.set(m[1], []);
       byDate.get(m[1]).push(path.join(blobDir, name));
     }
-    const latest = [...byDate.keys()].sort().pop();
     for (const [date, paths] of byDate) {
-      if (date === latest) continue;
       // The day counts as in OneDrive when its combined report.json is there
       // or, for runs uploaded before 2026-12-04, any country's report.json.
       const oneDriveDay = path.join(oneDriveBrand, date);

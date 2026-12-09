@@ -1060,11 +1060,6 @@ runBtn.addEventListener('click', () => {
       return;
     }
 
-    if (data.type === 'merging') {
-      setStatus(statusEl, 'Merging report…', 'running');
-      return;
-    }
-
     if (data.type === 'stopped') {
       endRun('Stopped', 'failed');
       notify('Test run stopped', 'The run was stopped.');
@@ -1092,12 +1087,17 @@ runBtn.addEventListener('click', () => {
       reviewBtn.textContent = 'Review';
       if (canReview) loadTriage();
 
-      if (data.mergedReportUrl) {
-        const a = document.createElement('a');
-        a.href = data.mergedReportUrl;
-        a.target = '_blank';
-        a.textContent = 'View report';
-        reportLinkEl.appendChild(a);
+      // One Playwright report per country (no merged report since 2026-12-09).
+      const reportUrls = Array.isArray(data.reportUrls) ? data.reportUrls : [];
+      if (reportUrls.length > 0) {
+        reportUrls.forEach(({ geo, url }, i) => {
+          if (i > 0) reportLinkEl.appendChild(document.createTextNode(' · '));
+          const a = document.createElement('a');
+          a.href = url;
+          a.target = '_blank';
+          a.textContent = reportUrls.length > 1 ? `View ${geo} report` : 'View report';
+          reportLinkEl.appendChild(a);
+        });
       } else {
         reportLinkEl.innerHTML = '<span class="none">No report found.</span>';
       }

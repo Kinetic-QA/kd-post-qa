@@ -4,7 +4,6 @@
 // detected brand to the shared OneDrive folder the QA Automated Regression
 // page reads (helpers/onedrive-upload.cjs) — the same thing the GUI's
 // "Upload to OneDrive" button does, for every brand touched today at once.
-// Netlify is no longer uploaded to (2026-12-04); the old site stays online.
 //
 // Usage:
 //   node upload-todays-results.cjs                  (today's date)
