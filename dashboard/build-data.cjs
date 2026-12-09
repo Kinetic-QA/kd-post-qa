@@ -1,9 +1,10 @@
 // Scans Test Reports/<brand>/<geo>/<date>/*.xlsx and combined-reports/<BRAND>-<date>.xlsx
 // (same fixed-row layout excel-reporter.cjs writes, same walk gui/server.ts's
 // scanRunReports()/scanCombinedReports() do for the live GUI dashboard) and
-// bakes the result into dashboard/public/data.json — a static snapshot the
-// deployed Netlify site reads instead of hitting a live server, since a
-// static site has no access to this machine's local Test Reports/ folder.
+// bakes the result into dashboard/public/data.json — the snapshot the upload
+// copies to Data/data.json in the shared OneDrive folder, where the QA
+// Automated Regression page reads it (that page cannot see this machine's
+// local Test Reports/ folder).
 //
 // Usage: node dashboard/build-data.cjs
 //   PINNED_RUN_FILE=SC-2026-09-29-14-53-00 node dashboard/build-data.cjs
@@ -13,12 +14,12 @@
 // was just reviewed. Countries the pinned workbook doesn't contain still come
 // from their own runs (one result per brand + date + country, 2026-12-04 fix:
 // uploading SC ES+IE at 18:42 used to drop SC UK run at 18:04).
-// Re-run before every deploy-dashboard.cjs to refresh the snapshot.
+// The GUI's Upload button and upload-todays-results.cjs run this before every upload.
 
 const fs = require('fs');
 const path = require('path');
 const ExcelJS = require('exceljs');
-const { loadLiveBase, mergeWithLive } = require('./live-history.cjs');
+const { loadOneDriveBase, mergeWithOneDrive } = require('./onedrive-history.cjs');
 
 // QA_DATA_ROOT: read another folder's Test Reports/ + combined-reports/ (staging
 // uses it to check a snapshot against the live folder's real runs). The snapshot is
@@ -74,12 +75,11 @@ function extractTestRows(sheet) {
   return rows;
 }
 
-// deploy-dashboard.cjs stages each brand/date/geo's Playwright HTML report
-// into dashboard/public/reports/<brand>/<date>/<geo>/index.html and deploys
-// it alongside this same data.json, so a drilldown row can link straight to
-// it with a site-relative URL.
+// Where the run's results live in the shared OneDrive folder, relative to
+// Data/ (the folder data.json itself sits in): <BRAND>/<date>/<GEO>/report.json,
+// written by helpers/onedrive-upload.cjs.
 function reportUrlFor(brand, date, geo) {
-  return `/reports/${brand}/${date}/${geo}/index.html`;
+  return `${brand}/${date}/${geo}/report.json`;
 }
 
 const PINNED_RUN_FILE = process.env.PINNED_RUN_FILE || null;
@@ -125,8 +125,8 @@ async function scanRunReports() {
   // and counting both double-counted that GEO's totals (confirmed live:
   // SC ES 2026-09-09 appeared twice — once from its own es_*.xlsx, once
   // from the combined workbook's ES sheet). The combined workbook is
-  // treated as canonical since that's the one deploy-dashboard.cjs's
-  // Excel-link backfill actually points at.
+  // treated as canonical since it is the run the GUI's Review and Upload
+  // buttons work from.
   const combined = await scanCombinedReports();
   const combinedKeys = new Set(combined.reports.map(r => `${r.brand}|${r.geo}|${r.date}`));
 
@@ -443,10 +443,10 @@ function latestRunsPerBrand(allRuns) {
   return allRuns.filter(r => r.date === latestDateByBrand.get(r.brand));
 }
 
-// The public overview only ever shows brands someone has explicitly put in
+// The results page only ever shows brands someone has explicitly put in
 // dashboard/release-scope.json (this month's real release cycle) — Test
 // Reports/ on disk also holds ad hoc dev/investigation/bug-repro runs for
-// brands that were never meant to appear on the public site, so scanning
+// brands that were never meant to appear on the results page, so scanning
 // everything found there isn't safe to do unfiltered.
 const RELEASE_SCOPE = JSON.parse(fs.readFileSync(path.join(__dirname, 'release-scope.json'), 'utf8'));
 const SCOPED_BRANDS = new Set(RELEASE_SCOPE.brands);
@@ -458,15 +458,15 @@ async function main() {
   if (PINNED_MATCH) console.log(`Pinned run ${PINNED_RUN_FILE}: countries ${[...PINNED_GEOS].join(', ') || '(none)'}.`);
   const { reports: scannedRuns, tests: scannedTests } = await scanRunReports();
 
-  // Build on top of what the public site already shows instead of only this
-  // machine's Test Reports/, so uploading from one laptop never removes runs
-  // that were tested on another (MERGE_WITH_LIVE=0 turns this off).
+  // Build on top of what the shared OneDrive folder already holds instead of
+  // only this machine's Test Reports/, so uploading from one laptop never
+  // removes runs that were tested on another (MERGE_WITH_ONEDRIVE=0 turns this off).
   let merged = { runs: scannedRuns, tests: scannedTests };
-  if (process.env.MERGE_WITH_LIVE !== '0') {
-    const base = await loadLiveBase();
+  if (process.env.MERGE_WITH_ONEDRIVE !== '0') {
+    const base = await loadOneDriveBase();
     const isPinned = r => isPinnedDay(r.brand, r.date) && PINNED_GEOS.has(r.geo);
-    merged = mergeWithLive(base, { runs: scannedRuns, tests: scannedTests }, isPinned);
-    console.log(`Merged with the live site (${base.source}): ${base.runs.length} run(s) live + ${scannedRuns.length} on this machine -> ${merged.runs.length}.`);
+    merged = mergeWithOneDrive(base, { runs: scannedRuns, tests: scannedTests }, isPinned);
+    console.log(`Merged with OneDrive (${base.source}): ${base.runs.length} run(s) in OneDrive + ${scannedRuns.length} on this machine -> ${merged.runs.length}.`);
   }
   const allRuns = merged.runs.filter(inScope);
   const allTests = merged.tests.filter(inScope);
@@ -520,8 +520,9 @@ async function main() {
   const outDir = path.join(__dirname, 'public');
   fs.mkdirSync(outDir, { recursive: true });
   fs.writeFileSync(path.join(outDir, 'data.json'), JSON.stringify(data));
-  // Every run and test (not just each brand's latest) — the next upload, from any
-  // machine, starts from this file so nothing already on the site is lost.
+  // Every run and test (not just each brand's latest) — copied to Data/history.json
+  // on upload, so the next upload from any machine starts from it and nothing
+  // already in OneDrive is lost.
   fs.writeFileSync(path.join(outDir, 'history.json'), JSON.stringify({ generatedAt, runs: allRuns, tests: allTests }));
 
   console.log(`Wrote ${path.join(outDir, 'data.json')} (brands scoped to each one's latest run; history covers up to 30 days)`);

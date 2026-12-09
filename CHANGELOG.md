@@ -9,6 +9,25 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [Unreleased] - 2026-12-09
+
+### Added
+
+- **Excel workbooks now go to OneDrive too, in their own folder by date.** Every upload (the Upload button or "Done Today's test") copies the run's Excel workbook to `QA Automated Regression/Excel Reports/<date>/`, next to the `Data` folder, so anyone on the team can open it. The copy on this computer stays for 2 days (the GUI's Dashboard, Review, Triage and Earlier Runs read it), then the usual clean-up after an upload removes it, but only once OneDrive has the same file. For workbooks already on this computer, `node helpers/onedrive-excel.cjs --all` copies them all to OneDrive once (add `--dry-run` to only list them).
+
+### Changed
+
+- **Multi-country runs no longer build a merged Playwright report.** That merged report (and the "blob" files used to make it) only lived on this computer and kept another full copy of every recording, about 8.9 GB today. The results page already shows the whole day from OneDrive, built from each country's own results, so nothing changes for the team. At the end of a multi-country run the GUI now shows one link per country ("View UK report", "View ES report") instead of one merged link. Runs also finish a little sooner, with no "Merging report…" step. Any old merged reports still on a computer are cleared by the usual clean-up once that day is in OneDrive.
+
+- **Uploads no longer depend on the old Netlify results site at all.** Each upload used to download the run history from the Netlify site and add the new run on top of it, so the results page kept runs tested on other computers. It now reads that history from the shared OneDrive folder instead (`Data/history.json`, falling back to `Data/data.json`), and every upload now also saves the updated history there next to `data.json`. Tested in the staging copy: 53 runs from the history plus the new run on this computer gave 54, nothing lost.
+- **Report links in the results data now point to OneDrive.** Each run in `data.json` used to link to a Netlify page (`/reports/<brand>/<date>/<country>/index.html`). It now names the run's own OneDrive results file, `<BRAND>/<date>/<country>/report.json`, inside the `Data` folder.
+- **The last column of the Excel report is now "OneDrive Folder" instead of "Shareable Report Link".** The old "View Result" link pointed to a Netlify page that is no longer published. The column now says where that run's results, screenshots and recordings go in OneDrive, for example `Data/SC/2026-12-09/ES`.
+- **Staging messages now say what staging actually blocks:** Slack posts, uploads to the shared OneDrive folder and Jira writes (they used to mention Netlify).
+
+### Removed
+
+- **Everything left over from the Netlify results site.** The old upload scripts (`deploy-dashboard.cjs`, `deploy-reports.cjs`, the Excel link back-fill, the trace-button stripper and the Netlify merge helper), the old Netlify results page (`dashboard/public/index.html`, `app.js`, `styles.css`, logo), the `deploy-reports` command, the Netlify command-line tool (`netlify-cli`), and the August report about Netlify hosting limits. No code mentions Netlify any more; only the history in this changelog and the plan still does.
+
 ## [Unreleased] - 2026-12-08
 
 ### Added

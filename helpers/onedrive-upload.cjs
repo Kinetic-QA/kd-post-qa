@@ -1,12 +1,15 @@
 // Uploads a brand + date's results to the shared OneDrive folder the QA
 // Automated Regression page reads (PLAN.md, 2026-12-01 and 2026-12-04 entries).
-// It runs alongside the Netlify upload, which stays unchanged for now.
 //
 // For each GEO it writes into Data/<BRAND>/<date>/<GEO>/:
 //   report.json, every screenshot, every recording (.webm) and a GIF of each.
 // No traces. Then:
 //   Data/<BRAND>/<date>/report.json  - every GEO of that date in one file (geo "all")
 //   Data/data.json                   - copy of dashboard/public/data.json (fixed path)
+//   Data/history.json                - copy of dashboard/public/history.json: every run, so the
+//                                      next upload from any computer builds on it
+//   Excel Reports/<date>/<workbook>.xlsx - the run's Excel workbook(s), beside Data/
+//                                      (helpers/onedrive-excel.cjs)
 //
 // Order matters, so a failure never leaves a half-written folder:
 //   1. every GEO's files are built in a local temporary folder first;
@@ -28,6 +31,7 @@ const { isStaging, ROOT } = require('./staging.cjs');
 const { buildRun, combine } = require('../scripts/build-report-data.cjs');
 
 const { PIN_FILES, readPin } = require('./run-pin.cjs');
+const { uploadExcelReports } = require('./onedrive-excel.cjs');
 
 function oneDriveDataDir() {
   if (isStaging()) {
@@ -86,9 +90,10 @@ function stampPin(geoDir) {
  * @param {string} opts.date              YYYY-MM-DD
  * @param {Record<string,string>|null} [opts.reportFolders]  GEO -> pinned report-<port> folder (GUI)
  * @param {string} [opts.reportsRoot]     defaults to <repo>/Test Reports
+ * @param {string|null} [opts.excelReportFile]  pinned workbook name (GUI), without .xlsx
  * @returns {{ log: string[], destination: string, staging: boolean }}
  */
-function uploadToOneDrive({ brand, date, reportFolders = null, reportsRoot = path.join(ROOT, 'Test Reports') }) {
+function uploadToOneDrive({ brand, date, reportFolders = null, excelReportFile = null, reportsRoot = path.join(ROOT, 'Test Reports') }) {
   const { dir: dataDir, staging } = oneDriveDataDir();
   const log = [];
   let geos;
@@ -138,20 +143,27 @@ function uploadToOneDrive({ brand, date, reportFolders = null, reportsRoot = pat
       .filter(p => fs.existsSync(p));
     log.push(combine(path.join(dayDir, 'report.json'), dayReports));
 
-    // 4. The merged results the page reads, always at the same path.
-    const dataJson = path.join(ROOT, 'dashboard', 'public', 'data.json');
-    if (fs.existsSync(dataJson)) {
-      fs.copyFileSync(dataJson, path.join(dataDir, 'data.json'));
-      log.push('data.json updated');
-    } else {
-      log.push('WARNING: dashboard/public/data.json not found, so Data/data.json was not updated');
+    // 4. The merged results the page reads, and the full history the next
+    // upload builds on, always at the same paths.
+    for (const file of ['data.json', 'history.json']) {
+      const src = path.join(ROOT, 'dashboard', 'public', file);
+      if (fs.existsSync(src)) {
+        fs.copyFileSync(src, path.join(dataDir, file));
+        log.push(`${file} updated`);
+      } else {
+        log.push(`WARNING: dashboard/public/${file} not found, so Data/${file} was not updated`);
+      }
     }
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }
 
+  // 5. The run's Excel workbook(s), in their own folder by date.
+  const excel = uploadExcelReports({ brand, date, dataDir, pinned: excelReportFile });
+  log.push(...excel.log);
+
   const destination = path.join(dataDir, brand, date);
-  if (!staging) log.push(markOnlineOnly([destination, path.join(dataDir, 'data.json')]));
+  if (!staging) log.push(markOnlineOnly([destination, path.join(dataDir, 'data.json'), path.join(dataDir, 'history.json'), ...excel.files.map(f => path.join(excel.dest, path.basename(f)))]));
   log.push(staging
     ? `STAGING: written to a throwaway folder, NOT the shared OneDrive folder: ${destination}`
     : `Uploaded to OneDrive: ${destination} (OneDrive finishes sending it to the cloud in the background)`);
@@ -183,7 +195,8 @@ module.exports = { uploadToOneDrive, findRunFolder, markOnlineOnly, oneDriveData
 // Command line, so the GUI can run it as a separate process (it takes minutes
 // per GEO and would otherwise freeze the GUI):
 //   node helpers/onedrive-upload.cjs --brand MC --date 2026-11-23
-//   PINNED_REPORT_FOLDERS='{"ES":"report-9371"}' pins exact runs, as for Netlify.
+//   PINNED_REPORT_FOLDERS='{"ES":"report-9371"}' pins exact runs (the GUI sets it after Review).
+//   EXCEL_REPORT_FILE=SC-2026-12-09-10-00-00 pins the workbook (also set by the GUI).
 // Prints one line per step; exit code 1 when nothing (or not everything) was uploaded.
 if (require.main === module) {
   require('dotenv').config({ path: path.join(ROOT, '.env') });
@@ -191,7 +204,7 @@ if (require.main === module) {
   const get = k => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : undefined; };
   try {
     const pinned = process.env.PINNED_REPORT_FOLDERS ? JSON.parse(process.env.PINNED_REPORT_FOLDERS) : null;
-    const { log } = uploadToOneDrive({ brand: get('brand'), date: get('date'), reportFolders: pinned });
+    const { log } = uploadToOneDrive({ brand: get('brand'), date: get('date'), reportFolders: pinned, excelReportFile: process.env.EXCEL_REPORT_FILE || null });
     for (const line of log) console.log(line);
   } catch (err) {
     console.log(`OneDrive upload did not finish: ${err.message}`);

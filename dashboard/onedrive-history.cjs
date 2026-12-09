@@ -1,24 +1,24 @@
-// What the public Netlify overview already knows, so a new snapshot is built on
+// What the shared OneDrive folder already holds, so a new snapshot is built on
 // top of it instead of replacing it. Every machine only has its own Test
 // Reports/, so a snapshot built from local files alone drops any run that was
 // only ever tested on another machine (2026-11-13: the second laptop's upload
-// removed the 10-29..10-31 ES runs from the site).
+// removed the 10-29..10-31 ES runs from the results page).
 //
-// The site carries history.json (every run + every test, written by
-// build-data.cjs). A site that predates it is rebuilt from data.json instead.
+// The OneDrive Data folder carries history.json (every run + every test,
+// written by build-data.cjs and copied there on each upload). If it is not
+// there yet, the base is rebuilt from Data/data.json instead.
 
-const SITE_URL = process.env.LIVE_SITE_URL || 'https://qa-automated-regression-results.netlify.app';
+const fs = require('fs');
+const path = require('path');
+const { ROOT } = require('../helpers/staging.cjs');
+require('dotenv').config({ path: path.join(ROOT, '.env'), quiet: true });
+const { oneDriveDataDir } = require('../helpers/onedrive-upload.cjs');
 
-async function fetchJson(file) {
-  const res = await fetch(`${SITE_URL}/${file}?nocache=${Date.now()}`, { headers: { 'Cache-Control': 'no-cache' } });
-  if (res.status === 404) return null;
-  if (!res.ok) throw new Error(`${SITE_URL}/${file} answered ${res.status}`);
-  try {
-    return await res.json();
-  } catch {
-    // A missing file can come back as the site's HTML 404 page with a 200.
-    return null;
-  }
+function readJson(file) {
+  if (!fs.existsSync(file)) return null;
+  // A half-synced or damaged file must stop the build, not be read as "empty":
+  // building on top of nothing is exactly the wipe this exists to prevent.
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
 // data.json only lists each past run's pass/fail counts, plus the tests of each
@@ -47,23 +47,23 @@ function runsFromDataJson(data) {
   return { runs, tests: data.tests || [] };
 }
 
-// Returns { runs, tests, source }. A site with nothing published yet is an empty
-// base; any other failure throws, because deploying on top of an unknown site
-// is exactly the wipe this exists to prevent.
-async function loadLiveBase() {
-  const history = await fetchJson('history.json');
+// Returns { runs, tests, source }. An empty OneDrive folder is an empty base;
+// a missing ONEDRIVE_QA_DIR or an unreadable file throws.
+async function loadOneDriveBase() {
+  const { dir } = oneDriveDataDir();
+  const history = readJson(path.join(dir, 'history.json'));
   if (history && Array.isArray(history.runs)) {
-    return { runs: history.runs, tests: history.tests || [], source: 'history.json' };
+    return { runs: history.runs, tests: history.tests || [], source: 'OneDrive history.json' };
   }
-  const data = await fetchJson('data.json');
-  if (data) return { ...runsFromDataJson(data), source: 'data.json (no history.json on the site yet)' };
-  return { runs: [], tests: [], source: 'nothing published yet' };
+  const data = readJson(path.join(dir, 'data.json'));
+  if (data) return { ...runsFromDataJson(data), source: 'OneDrive data.json (no history.json there yet)' };
+  return { runs: [], tests: [], source: 'nothing in OneDrive yet' };
 }
 
 // Same rule build-data.cjs's keepFullRunPerGeoDay uses within one machine, applied
 // across machines: for one brand+GEO+day the fullest run wins, newest on a tie.
-// `pinned` (the run just reviewed in the GUI) always wins over what's live.
-function mergeWithLive(base, local, isPinned = () => false) {
+// `pinned` (the run just reviewed in the GUI) always wins over what OneDrive has.
+function mergeWithOneDrive(base, local, isPinned = () => false) {
   const keyOf = r => `${r.brand}|${r.geo}|${r.date}`;
   const baseByKey = new Map(base.runs.map(r => [keyOf(r), r]));
   const localWins = new Set();
@@ -82,8 +82,8 @@ function mergeWithLive(base, local, isPinned = () => false) {
     ...base.tests.filter(t => !localWins.has(keyOf(t))),
     ...local.tests.filter(t => localWins.has(keyOf(t))),
   ];
-  const fromLive = runs.filter(r => !localKeys.has(keyOf(r)) || !localWins.has(keyOf(r))).length;
-  return { runs, tests, fromLive };
+  const fromOneDrive = runs.filter(r => !localKeys.has(keyOf(r)) || !localWins.has(keyOf(r))).length;
+  return { runs, tests, fromOneDrive };
 }
 
-module.exports = { loadLiveBase, mergeWithLive, runsFromDataJson };
+module.exports = { loadOneDriveBase, mergeWithOneDrive, runsFromDataJson };

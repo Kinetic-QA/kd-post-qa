@@ -50,7 +50,7 @@ import { saveExportImages, buildPdfExport, buildExcelExport, VisualExportInput }
 dotenv.config();
 
 // STAGING copy (see helpers/staging.cjs, docs/GUI-STAGING.md): never posts to
-// Slack, never uploads to Netlify, never writes to Jira (the Jira client itself
+// Slack, never uploads to the shared OneDrive folder, never writes to Jira (the Jira client itself
 // refuses). The GUI shows a banner so nobody mistakes it for the live one.
 const { isStaging, jiraWritesAllowedInStaging, stagingBlockMessage } = require('../helpers/staging.cjs') as {
   isStaging: () => boolean;
@@ -299,10 +299,9 @@ function geosByBrand(): Record<string, string[]> {
 app.use(express.json({ limit: '50mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 app.use('/reports', express.static(path.join(process.cwd(), 'Test Reports')));
-// merge-reports.cjs's combined HTML report and excel-reporter.cjs's
-// EXCEL_REPORT_FILE workbook both write outside Test Reports/ (see their own
-// comments on why), so the combined-run flow's report/excel links need this
-// second static mount to actually be reachable in the browser.
+// excel-reporter.cjs's EXCEL_REPORT_FILE workbook is written outside Test
+// Reports/ (see its own comment on why), so the combined-run flow's Excel link
+// needs this second static mount to actually be reachable in the browser.
 app.use('/combined-reports', express.static(path.join(process.cwd(), 'combined-reports')));
 
 // Which git branch this copy is running — shown on the staging banner so it is
@@ -1232,7 +1231,7 @@ type BrandSummary = {
   knownIssueNote: string | null;
 };
 
-// Same file the Netlify overview's build-data.cjs reads — one shared source
+// Same file the OneDrive results page's build-data.cjs reads — one shared source
 // of truth, so confirming a brand's failure as a script issue (not a real
 // product bug) in one place calms the alarm in both places. Scoped to
 // appliesToDate: if that brand's latest run moves to a new date, the entry
@@ -1249,7 +1248,7 @@ function loadKnownIssues(): Record<string, { appliesToDate: string; note: string
 }
 
 // Each brand's OWN most-recent run only (not summed across every date it's
-// ever run) — mirrors the Netlify overview's Brands table: "how is this
+// ever run) — mirrors the results page's Brands table: "how is this
 // brand doing right now", not a growing pile of stale numbers from weeks of
 // reruns. A brand that hasn't been retested today still shows its last real
 // result instead of vanishing from the table.
@@ -1374,12 +1373,8 @@ function killProcessTree(proc: ReturnType<typeof spawn>): void {
 // excel-reporter.cjs appends each GEO as its own tab into the SAME
 // combined-reports/<brand>-<date>.xlsx workbook (see its append-mode
 // comment) instead of writing a separate file per GEO. Once the last GEO
-// finishes, merge-reports.cjs is spawned to fold every GEO's blob report
-// (playwright.config.ts writes one per GEO under the same
-// Test Reports/<brand>/_blob-reports/<date>/ root) into one real Playwright
-// HTML report — the exact same two-artifact "combined report" the CLI
-// VPN-switch workflow already produces, just wired up instead of typed by hand.
-type MultiState = 'awaiting-vpn' | 'running' | 'merging' | 'done' | 'stopped';
+// finishes, the GUI links each GEO's own Playwright report and the workbook.
+type MultiState = 'awaiting-vpn' | 'running' | 'done' | 'stopped';
 
 type MultiSession = {
   id: string;
@@ -1391,7 +1386,7 @@ type MultiSession = {
   dateStr: string;
   excelReportFile: string;
   // Exact report-<port> folder each GEO's run produced in THIS session, so
-  // /upload-to-netlify can publish those folders and not whichever report-*
+  // /upload can publish those folders and not whichever report-*
   // folder happens to be newest on disk (a later one-test re-run would be).
   reportFolders: Record<string, string>;
   index: number;
@@ -1545,54 +1540,27 @@ function runNextGeo(session: MultiSession): void {
   });
 }
 
+// No merged Playwright report any more (Reeve, 2026-12-09): the results page
+// shows the combined day from OneDrive, built from each country's own
+// results.json, so the end of a run links each country's own report instead.
 function finishMultiSession(session: MultiSession): void {
-  session.state = 'merging';
   const emit = (data: Record<string, unknown>) => sendSSE(session.res, data);
-  emit({ type: 'merging' });
-
-  const proc = spawn('node', ['merge-reports.cjs'], {
-    cwd: process.cwd(),
-    shell: true,
-    env: { ...process.env, TEST_BRAND: session.brand, TEST_DATE: session.dateStr },
-  });
-  session.proc = proc;
-
-  proc.stdout.on('data', chunk => emit({ type: 'log', text: chunk.toString() }));
-  proc.stderr.on('data', chunk => emit({ type: 'log', text: chunk.toString() }));
-
-  proc.on('close', async exitCode => {
-    session.proc = null;
-    if (session.stoppedByUser) {
-      emit({ type: 'stopped' });
-      notifySlack({
-        emoji: '⏹️',
-        title: `Test run stopped — ${session.brand}`,
-        color: 'stopped',
-        body: 'Stopped during report merge.',
-      });
-      session.res.end();
-      multiSessions.delete(session.id);
-      return;
-    }
-
-    const mergedIndex = path.join(
-      process.cwd(), 'Test Reports', session.brand, '_blob-reports', `${session.dateStr}-merged-html-report`, 'index.html'
-    );
-    const mergedReportUrl = fs.existsSync(mergedIndex)
-      ? `/reports/${session.brand}/_blob-reports/${session.dateStr}-merged-html-report/index.html`
-      : null;
+  void (async () => {
+    const reportUrls = session.geos
+      .filter(geo => session.reportFolders[geo])
+      .map(geo => ({ geo, url: `/reports/${session.brand}/${geo}/${session.dateStr}/${session.reportFolders[geo]}/index.html` }));
     const excelPath = path.join(process.cwd(), 'combined-reports', `${session.excelReportFile}.xlsx`);
     const excelUrl = fs.existsSync(excelPath) ? `/combined-reports/${session.excelReportFile}.xlsx` : null;
     const stats = await readExcelSummary(excelPath);
 
     session.state = 'done';
     // brand/dateStr included so the client can still call /review-run and
-    // /upload-to-netlify after this — the session itself is deleted right
+    // /upload after this — the session itself is deleted right
     // below, so those fields (plus excelReportFile/reportFolders, which pin
     // an upload to this exact run) won't be recoverable any other way once
     // this event has gone out.
     emit({
-      type: 'all-done', exitCode, mergedReportUrl, excelUrl,
+      type: 'all-done', reportUrls, excelUrl,
       brand: session.brand, dateStr: session.dateStr,
       excelReportFile: session.excelReportFile, reportFolders: session.reportFolders,
     });
@@ -1605,12 +1573,12 @@ function finishMultiSession(session: MultiSession): void {
     });
     session.res.end();
     multiSessions.delete(session.id);
-  });
+  })();
 }
 
-// ── Review + Upload-to-Netlify (Results panel) ─────────────────────────────
+// ── Review + Upload (Results panel) ────────────────────────────────────────
 // Added 2026-09-29 so reviewing a finished run's results and publishing them
-// to the QA Automated Regression Results Netlify site are GUI actions,
+// to the shared OneDrive folder the results page reads are GUI actions,
 // instead of asking Claude in chat to do both by hand every time (see
 // upload-todays-results.cjs's own header comment for the manual version of
 // step 2). Both take {brand, dateStr} in the POST body — the session itself
@@ -2331,8 +2299,7 @@ function runNodeScript(scriptArgs: string[], extraEnv: Record<string, string> = 
 }
 
 // Upload = the shared OneDrive folder the QA Automated Regression page reads
-// (helpers/onedrive-upload.cjs). Netlify is no longer uploaded to (Reeve,
-// 2026-12-04); the old Netlify site stays online with its history. In
+// (helpers/onedrive-upload.cjs). In
 // STAGING the files go to a throwaway local folder instead. Only when the
 // upload finished are passed/skipped tests' traces cleared (in STAGING it
 // only reports what it would clear).
@@ -2372,6 +2339,7 @@ app.post('/upload', async (req, res) => {
   // otherwise freeze the whole GUI. brand/dateStr were validated above.
   const oneDrive = await runNodeScript(['helpers/onedrive-upload.cjs', '--brand', brand, '--date', dateStr], {
     PINNED_REPORT_FOLDERS: JSON.stringify(pinnedFolders),
+    EXCEL_REPORT_FILE: excelReportFile,
   });
   const notes = oneDrive.output.split(/\r?\n/).filter(Boolean);
   if (oneDrive.code !== 0) {

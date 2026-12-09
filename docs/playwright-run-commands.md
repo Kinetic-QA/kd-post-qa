@@ -133,26 +133,4 @@ Once the very last GEO finishes, the combined workbook in `combined-reports/` ha
 
 ---
 
-## 4. Getting Playwright's own combined duration for a VPN-switch run (#2 or #3)
-
-Every run above already saves a small extra file in the background automatically (a "blob" report) — no extra flag needed, it's on by default in `playwright.config.ts`. This is what lets you get a single, official Playwright-generated report and total duration covering every GEO in the sequence, instead of each GEO's run only showing its own duration.
-
-**After the very last GEO finishes**, run one command to combine them all:
-
-```
-TEST_BRAND=SC node merge-reports.cjs
-```
-
-PowerShell:
-
-```powershell
-$env:TEST_BRAND="SC"; node merge-reports.cjs
-```
-
-This finds every GEO's blob file from that day for that brand, merges them with Playwright's own `merge-reports` command, and opens one combined HTML report — with one real, Playwright-calculated total duration across the whole run. It gets saved to `Test Reports/SC/_blob-reports/<date>/merged-html-report/`.
-
-This is purely additional — it doesn't change or replace the Excel workbook, which keeps being generated the same way as always and remains the detailed backup report.
-
----
-
-*Last updated: 2026-08-07 (added PowerShell syntax for every command)*
+*Last updated: 2026-12-09 (removed the merged-report step; each country keeps its own report, and the results page shows the combined day)*
