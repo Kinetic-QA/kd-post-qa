@@ -2130,10 +2130,46 @@ used any more, by the upload or by the page.
 - [ ] **A teammate opens the results page** and confirms it loads for someone other than Reeve. Reeve will do this after the ES regression on 2026-12-09.
 - [x] **The 37 older August runs.** Checked 2026-12-09: 24 were short one-off re-checks (2-8 recordings each) whose full runs of the same dates are already in OneDrive; deleted (3.8 GB). Kept: **PC CA, IE and SE of 2026-08-26**, the only full Prime Casino runs for those countries. OneDrive only has a 2-spec results-only summary for that day. They have an HTML report but no `results.json`, so they cannot be uploaded as they are.
 - [x] **Move off Netlify.** Upload code, Excel report and staging no longer use or mention Netlify (this entry). The Netlify site itself can be switched off whenever Reeve decides; nothing reads it now.
-- [ ] **Seed `Data/history.json` once** from the live computer's `dashboard/public/history.json` when this branch goes live, so the first upload on the new code starts from the full history, not only the last 30 days.
+- [x] **Seed `Data/history.json` once** from the live computer's `dashboard/public/history.json` when this branch goes live, so the first upload on the new code starts from the full history, not only the last 30 days. Done 2026-12-09 by Claude Code after PR #124: seeded from the live computer and verified identical — 53 runs, 2,220 tests, built 2026-12-04, the same build as the current `Data/data.json`.
 
 Reyn's JIRA Checker items are his own and are not on this list.
 
 ---
 
 *Instructions added by: Claude Code — 2026-12-09 (Netlify removal)*
+
+---
+
+## Status for the Dashboard: First Day on OneDrive-Only Uploads — Claude Code — 2026-12-09
+
+**For Cowork to read.** No new file format today; this is a status update and the
+next steps on the shared list above.
+
+### What is in OneDrive now (verified after the uploads)
+
+| Brand | Country | Result | Where |
+|---|---|---|---|
+| SC (Slingo) | ES | 54/54 passed | `Data/SC/2026-12-09/ES/` |
+| MC (Mega Casino) | ES | 52 passed, 2 skipped | `Data/MC/2026-12-09/ES/` |
+| GC (Genting Casino) | ES | 54/54 passed | `Data/GC/2026-12-09/ES/` |
+
+- `Data/data.json`: all three runs use the new `reportUrl` form, for example `GC/2026-12-09/ES/report.json` (relative to `Data/`).
+- `Data/history.json`: 56 runs (53 seeded + these 3).
+- **New folder `QA Automated Regression/Excel Reports/2026-12-09/`**, next to `Data/`. It holds each upload's Excel workbook (`SC-2026-12-09-14-35-36.xlsx`, `MC-…-15-29-01.xlsx`, `GC-…-18-11-10.xlsx`). `data.json` does not name these files. If the page ever links to them, the folder is `Excel Reports/<date>/` and the file starts with the brand code. This is optional, not a request.
+- Genting ES's first run of the day was **not** uploaded. Its 14 failures were script problems (Genting renamed its menu button to "Open menu"), fixed in PR #126 and re-run clean. So the page shows only the clean run, as intended.
+
+### Still open for the page (from the section above)
+
+1. Remove any Netlify link and the Netlify fallback.
+2. Read `reportUrl` as a path inside `Data/`, and ignore values starting with `/reports/`.
+
+Please check both against today's three ES runs: each should open its OneDrive report.
+
+### Shared open items: updates
+
+- [ ] **A teammate opens the results page.** Moved: Reeve does this **after the rest of the ES sweep**, continuing 2026-12-10 (PC, SNG and the other Spanish brands), so the page has every ES brand on it when a teammate looks.
+- [ ] **Netlify site switch-off and `NETLIFY_AUTH_TOKEN` removal from `.env`.** Reeve's call, any time; nothing uses either any more.
+
+---
+
+*Status added by: Claude Code — 2026-12-09 (end of day)*
