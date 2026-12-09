@@ -97,6 +97,16 @@ use `findVisibleMenuButton(page, isMobile)` and `tapMenuButton()` from
 hamburger on desktop. A mobile check failing with "hamburger hidden" while
 the bottom-bar Menu works is a script issue, not a site bug.
 
+**Menu buttons are not always called "hamburger".** Brands rename them: LMS
+uses `#menu-X`, and Genting ES (2026-12) uses separate "Open menu" / "Close
+menu" buttons (`MenuToggle_open` / `MenuToggle_close`); its mobile bottom bar
+is `[class*="MobileMenu_menu"]`, not `MobileFooter`. Never hard-code a
+hamburger selector in a spec: open or close the side menu with
+`clickMenuToggle(page, 'open' | 'close')`, or use `MENU_OPEN_SELECTOR` /
+`MENU_CLOSE_SELECTOR` from `helpers/common.ts`, so a new button style is
+fixed in one place. Menu links failing with "element is outside of the
+viewport" mean the side menu never opened: check the toggle first.
+
 **Generated test data must match the country's real rules.** A random value
 the site rejects (for example a Spanish mobile starting 70 or 75-79; real
 ones start with 6 or 71-74) makes registration fail at random and look

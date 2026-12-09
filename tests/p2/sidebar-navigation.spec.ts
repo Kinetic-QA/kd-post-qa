@@ -1,5 +1,5 @@
 import { test, expect } from '../../helpers/stealth-fixtures';
-import { dismissCookieConsent, dismissCampaignPopup, setupCampaignPopupWatcher, siteUrl, assertNoSiteError } from '../../helpers/common';
+import { dismissCookieConsent, dismissCampaignPopup, setupCampaignPopupWatcher, siteUrl, assertNoSiteError, MENU_OPEN_SELECTOR, MENU_CLOSE_SELECTOR } from '../../helpers/common';
 import { currentGeoFeatures } from '../../helpers/geo-features';
 import { currentLocaleStrings } from '../../helpers/locale-strings';
 
@@ -34,7 +34,7 @@ import { currentLocaleStrings } from '../../helpers/locale-strings';
 // Slingo (mobile) instead of opening the login modal. Confirmed live via
 // DOM inspection 2026-08-04.
 const SIDEBAR = ':is([class*="MainMenu_main-menu"], #top-nav)';
-const HAMBURGER = '[class*="hamburger"], #menu-X';
+const HAMBURGER = MENU_OPEN_SELECTOR;
 
 test.describe('P2 - Sidebar Navigation', () => {
 
@@ -75,12 +75,12 @@ test.describe('P2 - Sidebar Navigation', () => {
     console.log('SN-01 setup complete');
 
     // -- Helpers ----------------------------------------------------------
-    async function clickHamburger() {
+    async function clickHamburger(action: 'open' | 'close' = 'open') {
       // JS click - React requires this to properly handle the toggle
       await page.evaluate(function(sel) {
         var el = document.querySelector(sel);
         if (el) (el as HTMLElement).click();
-      }, HAMBURGER);
+      }, action === 'open' ? HAMBURGER : MENU_CLOSE_SELECTOR);
       await page.waitForTimeout(600);
     }
 
@@ -284,7 +284,7 @@ test.describe('P2 - Sidebar Navigation', () => {
 
     // -- Steps 3-4: X button closes sidebar -------------------------------
     await test.step('Steps 3-4: X button closes sidebar', async () => {
-      await clickHamburger(); // same toggle closes it
+      await clickHamburger('close'); // same toggle closes it (GC ES: separate Close menu button)
       await page.waitForTimeout(400);
       const stillOpen = await isSidebarOpen();
       record('X closes sidebar', !stillOpen);

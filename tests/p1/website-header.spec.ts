@@ -1,5 +1,5 @@
 import { test, expect } from '../../helpers/stealth-fixtures';
-import { dismissCookieConsent, dismissCampaignPopup, setupCampaignPopupWatcher, siteUrl, resolveMobileAccountButton, findVisibleMenuButton, tapMenuButton } from '../../helpers/common';
+import { dismissCookieConsent, dismissCampaignPopup, setupCampaignPopupWatcher, siteUrl, resolveMobileAccountButton, findVisibleMenuButton, tapMenuButton, clickMenuToggle } from '../../helpers/common';
 import { currentLocaleStrings } from '../../helpers/locale-strings';
 import { currentGeoFeatures } from '../../helpers/geo-features';
 
@@ -143,9 +143,7 @@ test.describe('P1 - Website Header', () => {
     async function openMobileMenuIfNeeded() {
       if (!isMobile) return;
       if (await isMobileMenuOnScreen()) return;
-      await page.evaluate(() => {
-        (document.querySelector('[class*="hamburger" i], #menu-X') as HTMLElement | null)?.click();
-      });
+      await clickMenuToggle(page);
       await page.waitForTimeout(800);
     }
 
@@ -270,7 +268,10 @@ test.describe('P1 - Website Header', () => {
       // Steps 1/2's Login/Join modal does not, even after closeAccountModal()
       // reports success). A soft page.goto('', {waitUntil:'domcontentloaded'})
       // reload clears the stuck state.
-      if ((process.env.TEST_BRAND ?? 'SC').toUpperCase() === 'LP') {
+      // Genting Casino (GC) ES 2026-12-09, mobile: same quirk, 1 of 3 runs —
+      // the Search tap after Steps 1/2 left the URL on the homepage. Same as
+      // search.spec.ts Step 10, which also reloads for GC now.
+      if (['LP', 'GC'].includes((process.env.TEST_BRAND ?? 'SC').toUpperCase())) {
         await page.goto('', { waitUntil: 'domcontentloaded' });
         await page.waitForTimeout(1_000);
       }
@@ -296,9 +297,7 @@ test.describe('P1 - Website Header', () => {
       // icon at all — its only #search link is the hamburger sidebar's
       // "Search game" item, off-canvas until the sidebar is opened.
       if (geoFeatures.searchRequiresSidebarOpen && !(isMobile && (await mobileFooterSearch.count()) > 0)) {
-        await page.evaluate(() => {
-          (document.querySelector('[class*="hamburger" i], #menu-X') as HTMLElement | null)?.click();
-        });
+        await clickMenuToggle(page);
         await page.waitForTimeout(600);
         await dismissCampaignPopup(page);
       }
@@ -393,9 +392,7 @@ test.describe('P1 - Website Header', () => {
         return rect.width > 0 && rect.x > -10 && rect.x < window.innerWidth;
       }).catch(() => false);
       if (!isOnScreen) {
-        await page.evaluate(() => {
-          (document.querySelector('[class*="hamburger" i], #menu-X') as HTMLElement | null)?.click();
-        });
+        await clickMenuToggle(page);
         await page.waitForTimeout(800);
       }
       // Confirmed live on ZI UK: a leftover Overlay_overlay backdrop (from the

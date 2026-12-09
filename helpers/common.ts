@@ -149,9 +149,7 @@ export async function resolveMobileAccountButton(
   if (await sidebarLocator.count() > 0 && await sidebarLocator.isVisible().catch(() => false)) {
     return sidebarLocator;
   }
-  await page.evaluate(() => {
-    (document.querySelector('[class*="hamburger" i], #menu-X') as HTMLElement | null)?.click();
-  });
+  await clickMenuToggle(page);
   await page.waitForTimeout(800);
   const sidebarBtn = page.locator('[class*="MainMenu_main-menu"], #top-nav').getByRole('button', { name: textMatcher }).first();
   if (await sidebarBtn.count() > 0) return sidebarBtn;
@@ -490,11 +488,38 @@ const SIDEBAR_SELECTOR = '[class*="MainMenu_main-menu"], #top-nav';
 // same value across repeated page loads — confirmed stable, not a random
 // per-session id). Purely additive: doesn't affect any brand that doesn't
 // have this exact id.
-const HAMBURGER_SELECTOR = '[class*="hamburger"], #menu-X';
+//
+// [class*="MenuToggle_open"] added 2026-12-09: Genting Casino (GC) ES replaced
+// its hamburger with <a role="button" aria-label="Open menu"
+// class="MenuToggle_toggle MenuToggle_open"> (and a separate "Close menu"
+// MenuToggle_close inside the open menu). No "hamburger" in the class any
+// more, so every spec that only looked for "hamburger" clicked nothing and the
+// side menu never opened (help, features, promotions, sidebar, blog all
+// failed with "element is outside of the viewport"). Passed on 2026-11-23.
+//
+// Use these two constants (or clickMenuToggle below) — never a hard-coded
+// hamburger selector in a spec.
+export const MENU_OPEN_SELECTOR = '[class*="hamburger" i], [class*="MenuToggle_open"], #menu-X';
+export const MENU_CLOSE_SELECTOR = '[class*="MenuToggle_close"], [class*="hamburger" i], #menu-X';
+const HAMBURGER_SELECTOR = MENU_OPEN_SELECTOR;
 
-// Header hamburger as most brands have it (LMS uses #menu-X), then every other
-// kind of menu toggle seen on some brands' blog platforms.
-const HEADER_HAMBURGER = '[class*="hamburger" i], #menu-X';
+/**
+ * Opens (or closes) the off-canvas side menu with a script click on its
+ * toggle — React needs a real click event, and the toggle can sit off-screen
+ * where Playwright's own click can't reach it. Brands with one hamburger that
+ * toggles both ways match the same element for open and close; brands with
+ * separate Open/Close buttons (GC ES's MenuToggle) get the right one.
+ */
+export async function clickMenuToggle(page: Page, action: 'open' | 'close' = 'open'): Promise<void> {
+  await page.evaluate((sel) => {
+    (document.querySelector(sel) as HTMLElement | null)?.click();
+  }, action === 'open' ? MENU_OPEN_SELECTOR : MENU_CLOSE_SELECTOR);
+}
+
+// Header hamburger as most brands have it (LMS uses #menu-X, GC ES uses
+// MenuToggle_open), then every other kind of menu toggle seen on some
+// brands' blog platforms.
+const HEADER_HAMBURGER = MENU_OPEN_SELECTOR;
 const ANY_MENU_TOGGLE =
   'button[aria-label*="menu" i], button[aria-label*="hamburger" i], ' +
   '[class*="hamburger" i], [class*="burger" i], ' +
@@ -525,7 +550,8 @@ const ANY_MENU_TOGGLE =
  */
 export async function findVisibleMenuButton(page: Page, isMobile: boolean, timeout = 10_000): Promise<Locator | null> {
   const candidates = [
-    ...(isMobile ? [page.locator('[class*="MobileFooter"]').getByRole('button', { name: /menu/i })] : []),
+    // GC's bottom bar is MobileMenu_menu (button "Menu"), not MobileFooter.
+    ...(isMobile ? [page.locator('[class*="MobileFooter"], [class*="MobileMenu_menu"]').getByRole('button', { name: /menu/i })] : []),
     page.locator(HEADER_HAMBURGER),
     page.locator(ANY_MENU_TOGGLE),
   ];

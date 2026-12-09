@@ -1,5 +1,5 @@
 import { test, expect } from '../../helpers/stealth-fixtures';
-import { dismissCookieConsent, dismissCampaignPopup, setupCampaignPopupWatcher, siteUrl } from '../../helpers/common';
+import { dismissCookieConsent, dismissCampaignPopup, setupCampaignPopupWatcher, siteUrl, clickMenuToggle } from '../../helpers/common';
 import { currentGeoFeatures } from '../../helpers/geo-features';
 // dismissCampaignPopup is called after every navigation — it only acts if popup is present,
 // so it adds zero delay when there is no popup.
@@ -313,7 +313,7 @@ test.describe('P1 - Game Category Navigation', () => {
     const isMcFormat = (process.env.TEST_BRAND ?? 'SC').toUpperCase() === 'MC';
 
     async function clickSidebarSubCategoryAndVerify(categoryClass: string, hrefPart: string, label: string) {
-      await page.evaluate(() => (document.querySelector('[class*="hamburger" i], #menu-X') as HTMLElement | null)?.click());
+      await clickMenuToggle(page);
       await page.waitForTimeout(600);
       // Expand this category's accordion — confirmed live: each of the 3
       // top-level rows is its own independent toggle; clicking one does not
@@ -354,7 +354,7 @@ test.describe('P1 - Game Category Navigation', () => {
       // leftover open sidebar's overlay blocking the next click, the same
       // lesson already learned from the unconditional-sidebar-opening bug
       // documented at the top of this file.
-      await page.evaluate(() => (document.querySelector('[class*="hamburger" i], #menu-X') as HTMLElement | null)?.click());
+      await clickMenuToggle(page, 'close');
       await page.waitForTimeout(300);
     }
 
