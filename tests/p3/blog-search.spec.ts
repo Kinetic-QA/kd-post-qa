@@ -1,5 +1,5 @@
 import { test, expect } from '../../helpers/stealth-fixtures';
-import { dismissCampaignPopup, dismissCookieConsent, setupCampaignPopupWatcher, assertNoSiteError } from '../../helpers/common';
+import { dismissCampaignPopup, dismissCookieConsent, setupCampaignPopupWatcher, assertNoSiteError, findVisibleMenuButton, tapMenuButton } from '../../helpers/common';
 import { currentGeoFeatures } from '../../helpers/geo-features';
 
 /**
@@ -78,29 +78,12 @@ test.describe('P3 - Blog Search', () => {
 
     // ── Step 2: Open sidebar ─────────────────────────────────────────────
     await runStep('Hamburger → sidebar opens', async () => {
-      const hamburger = page.locator(
-        'button[aria-label*="menu" i], button[aria-label*="hamburger" i], ' +
-        '[class*="hamburger"], [class*="Hamburger"], [class*="burger"], ' +
-        '[class*="sidebar-toggle"], [class*="SidebarToggle"], ' +
-        '[class*="menu-toggle"], [class*="MenuToggle"], #menu-X'
-      ).first();
-      await expect(hamburger).toBeVisible({ timeout: 10_000 });
-      // Not hamburger.click() — this toggle anchor sits permanently
-      // off-canvas (translated via CSS, not display:none), so it passes
-      // toBeVisible() (non-empty bounding box) but Playwright's click()
-      // actionability check requires genuine in-viewport position and
-      // times out trying to scroll to an element it can't reach. A JS
-      // click bypasses that check and reaches the same handler (confirmed
-      // live — same pattern already used in sidebar-navigation.spec.ts).
-      await page.evaluate(() => {
-        const el = document.querySelector(
-          'button[aria-label*="menu" i], button[aria-label*="hamburger" i], ' +
-          '[class*="hamburger"], [class*="Hamburger"], [class*="burger"], ' +
-          '[class*="sidebar-toggle"], [class*="SidebarToggle"], ' +
-          '[class*="menu-toggle"], [class*="MenuToggle"], #menu-X'
-        ) as HTMLElement | null;
-        el?.click();
-      });
+      // Desktop: header hamburger. Mobile: the "Menu" button in the bottom
+      // bar — the header hamburger is hidden there (see findVisibleMenuButton).
+      const isMobile = test.info().project.name.endsWith('-mobile');
+      const hamburger = await findVisibleMenuButton(page, isMobile);
+      expect(hamburger, `No visible menu button on ${isMobile ? 'mobile (bottom bar or header)' : 'the desktop header'}`).not.toBeNull();
+      await tapMenuButton(hamburger!);
       await page.waitForTimeout(1_500);
     });
 

@@ -86,6 +86,22 @@ scope the locator to its actual container** (the open modal, the specific
 tile) instead of searching the whole page. Check for this pattern first
 before assuming a new GEO's failure is a new bug class.
 
+**Desktop and mobile headers have different layouts (every brand, every
+GEO).** On desktop the menu (hamburger), search and promotions buttons sit in
+the top header. On mobile the header's hamburger is still in the page but
+hidden, and the real buttons live in the sticky **bottom bar**
+(`[class*="MobileFooter"]`: Menu, Search, Promotions, Play). So on a mobile
+project never take the first hamburger match and expect it to be visible:
+use `findVisibleMenuButton(page, isMobile)` and `tapMenuButton()` from
+`helpers/common.ts`, which pick the bottom-bar Menu on mobile and the header
+hamburger on desktop. A mobile check failing with "hamburger hidden" while
+the bottom-bar Menu works is a script issue, not a site bug.
+
+**Generated test data must match the country's real rules.** A random value
+the site rejects (for example a Spanish mobile starting 70 or 75-79; real
+ones start with 6 or 71-74) makes registration fail at random and look
+flaky. Fix the generator in `helpers/testData.ts`, never the check.
+
 **Adding a new GEO:** fill in real, verified values in `geo-features.ts` and
 `locale-strings.ts` — don't guess or leave placeholder/English values in —
 add credentials to `.env`, then run the full suite against it and expect to
@@ -125,6 +141,9 @@ starting GEO #2. Never auto-proceed to the next GEO.
   logo goes to the blog's own homepage; a brand that does not do that is a
   bug. If a QA checklist item implies otherwise for those three brands, treat
   the checklist as outdated, not the site.
+- On mobile there is no visible hamburger in the top header: the menu button
+  is "Menu" in the bottom bar. This is the intended mobile layout on every
+  brand (confirmed by Reeve, SC ES 2026-12-09), not a missing button.
 
 ## 7. How to Extend This File
 
