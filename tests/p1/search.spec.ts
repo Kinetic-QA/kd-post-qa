@@ -1,5 +1,5 @@
 import { test, expect } from '../../helpers/stealth-fixtures';
-import { dismissCampaignPopup, dismissCookieConsent, setupCampaignPopupWatcher, playCtaLocator } from '../../helpers/common';
+import { dismissCampaignPopup, dismissCookieConsent, setupCampaignPopupWatcher, playCtaLocator, clickMenuToggle } from '../../helpers/common';
 import { currentLocaleStrings } from '../../helpers/locale-strings';
 import { currentGeoFeatures } from '../../helpers/geo-features';
 
@@ -108,9 +108,7 @@ test.describe('P1 - Search', () => {
       // icon at all — its only #search link is the hamburger sidebar's
       // "Search game" item, off-canvas until the sidebar is opened.
       if (geoFeatures.searchRequiresSidebarOpen && !(isMobile && (await mobileFooterSearch.count()) > 0)) {
-        await page.evaluate(() => {
-          (document.querySelector('[class*="hamburger" i], #menu-X') as HTMLElement | null)?.click();
-        });
+        await clickMenuToggle(page);
         await page.waitForTimeout(600);
         await dismissCampaignPopup(page);
       }
@@ -661,7 +659,11 @@ test.describe('P1 - Search', () => {
       // only: same stuck-router symptom (Step 10's sidebar search link is
       // off-canvas/unclickable even with force:true because the sidebar
       // never actually opens) — the same reload before Step 10 fixes it.
-      if (['SG', 'PSC', 'PSL', 'ZI'].includes((process.env.TEST_BRAND ?? 'SC').toUpperCase())) {
+      // Genting Casino (GC) ES 2026-12-09, mobile only, both tries: Step 9
+      // closed the registration modal with a real tap on its X, yet Step 10's
+      // tap on the header Search icon landed on #account again (same
+      // stuck-router symptom). Passed on 2026-11-23, so it is intermittent.
+      if (['SG', 'PSC', 'PSL', 'ZI', 'GC'].includes((process.env.TEST_BRAND ?? 'SC').toUpperCase())) {
         await page.goto('', { waitUntil: 'domcontentloaded' });
         await page.waitForTimeout(1_000);
       }
@@ -675,9 +677,7 @@ test.describe('P1 - Search', () => {
         ? mobileFooterSearch2
         : page.locator('a[href="#search"]').filter({ visible: true }).first();
       if (geoFeatures.searchRequiresSidebarOpen && !(isMobile && (await mobileFooterSearch2.count()) > 0)) {
-        await page.evaluate(() => {
-          (document.querySelector('[class*="hamburger" i], #menu-X') as HTMLElement | null)?.click();
-        });
+        await clickMenuToggle(page);
         await page.waitForTimeout(600);
         await dismissCampaignPopup(page);
       }
