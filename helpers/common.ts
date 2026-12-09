@@ -492,6 +492,66 @@ const SIDEBAR_SELECTOR = '[class*="MainMenu_main-menu"], #top-nav';
 // have this exact id.
 const HAMBURGER_SELECTOR = '[class*="hamburger"], #menu-X';
 
+// Header hamburger as most brands have it (LMS uses #menu-X), then every other
+// kind of menu toggle seen on some brands' blog platforms.
+const HEADER_HAMBURGER = '[class*="hamburger" i], #menu-X';
+const ANY_MENU_TOGGLE =
+  'button[aria-label*="menu" i], button[aria-label*="hamburger" i], ' +
+  '[class*="hamburger" i], [class*="burger" i], ' +
+  '[class*="sidebar-toggle" i], [class*="SidebarToggle"], ' +
+  '[class*="menu-toggle" i], [class*="MenuToggle"], #menu-X';
+
+/**
+ * Finds the menu (hamburger) button a real visitor can see and tap.
+ *
+ * DESKTOP AND MOBILE HEADERS HAVE DIFFERENT LAYOUTS (all SON brands, every
+ * GEO): on desktop the menu button is the hamburger in the top header. On
+ * mobile that header hamburger is still in the page but CSS-hidden, and the
+ * real menu button is "Menu" in the sticky bottom bar ([class*="MobileFooter"],
+ * next to Search / Promotions / Play). Confirmed on MC ES blog 2026-07-29 and
+ * SC ES main site 2026-12-09, where WH-01 and BS-01 failed by checking the
+ * hidden header hamburger on mobile while the bottom-bar Menu worked fine.
+ *
+ * So never take the first hamburger match and expect it to be visible: use
+ * this. It waits up to `timeout` for the first of these to be visible, in
+ * order: (mobile only) the bottom-bar Menu button, the header hamburger, any
+ * other menu toggle. Returns null when none shows up: the caller decides
+ * whether that is a failure or a brand with no menu.
+ *
+ * The returned locator is pinned to that exact element (by position), not to
+ * "whatever is visible": on desktop the header hamburger stops counting as
+ * visible once the menu is open, and the same button must still be found to
+ * close it again.
+ */
+export async function findVisibleMenuButton(page: Page, isMobile: boolean, timeout = 10_000): Promise<Locator | null> {
+  const candidates = [
+    ...(isMobile ? [page.locator('[class*="MobileFooter"]').getByRole('button', { name: /menu/i })] : []),
+    page.locator(HEADER_HAMBURGER),
+    page.locator(ANY_MENU_TOGGLE),
+  ];
+  const deadline = Date.now() + timeout;
+  do {
+    for (const c of candidates) {
+      const n = await c.count().catch(() => 0);
+      for (let i = 0; i < n; i++) {
+        if (await c.nth(i).isVisible().catch(() => false)) return c.nth(i);
+      }
+    }
+    await page.waitForTimeout(250);
+  } while (Date.now() < deadline);
+  return null;
+}
+
+/**
+ * Taps a menu button found by findVisibleMenuButton. A script click, not
+ * locator.click(): some brands keep the toggle off-canvas, where Playwright's
+ * own click can't reach it, but the element's click handler still runs (same
+ * reason sidebar-navigation.spec.ts clicks it this way).
+ */
+export async function tapMenuButton(button: Locator): Promise<void> {
+  await button.evaluate(el => (el as HTMLElement).click(), undefined, { timeout: 5_000 });
+}
+
 /**
  * Confirmed live: real visitors only ever reach the blog through the
  * sidebar's Blog link — there's no header/footer entry point exercised in

@@ -11,6 +11,11 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased] - 2026-12-09
 
+### Fixed
+
+- **Mobile header and blog search checks no longer fail on a working menu button.** On mobile, every brand's menu button is "Menu" in the bottom bar; the hamburger in the top header is hidden there on purpose. The header check (WH-01) and blog search check (BS-01) looked for the top-header hamburger and failed on Slingo Spain mobile even though the menu worked fine. Both now use the button a visitor actually sees: the bottom-bar Menu on mobile, the header hamburger on desktop. This is now one shared rule for every brand, and it is written into the team standards (`AGENT-STANDARDS.md`) so new checks follow it too.
+- **Spanish registration no longer fails at random on the phone number.** The made-up test phone number could start with 70 or 75–79, which are not Spanish mobile numbers, so the form said "Número de teléfono no válido" and registration had to be retried (it showed as flaky). Test numbers now start with 6 or 71–74, like real Spanish mobiles. This applies to every Spanish brand.
+
 ### Added
 
 - **Excel workbooks now go to OneDrive too, in their own folder by date.** Every upload (the Upload button or "Done Today's test") copies the run's Excel workbook to `QA Automated Regression/Excel Reports/<date>/`, next to the `Data` folder, so anyone on the team can open it. The copy on this computer stays for 2 days (the GUI's Dashboard, Review, Triage and Earlier Runs read it), then the usual clean-up after an upload removes it, but only once OneDrive has the same file. For workbooks already on this computer, `node helpers/onedrive-excel.cjs --all` copies them all to OneDrive once (add `--dry-run` to only list them).

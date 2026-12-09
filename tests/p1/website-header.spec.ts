@@ -1,5 +1,5 @@
 import { test, expect } from '../../helpers/stealth-fixtures';
-import { dismissCookieConsent, dismissCampaignPopup, setupCampaignPopupWatcher, siteUrl, resolveMobileAccountButton } from '../../helpers/common';
+import { dismissCookieConsent, dismissCampaignPopup, setupCampaignPopupWatcher, siteUrl, resolveMobileAccountButton, findVisibleMenuButton, tapMenuButton } from '../../helpers/common';
 import { currentLocaleStrings } from '../../helpers/locale-strings';
 import { currentGeoFeatures } from '../../helpers/geo-features';
 
@@ -420,13 +420,12 @@ test.describe('P1 - Website Header', () => {
         return;
       }
       await dismissCampaignPopup(page);
-      const hamburger = page.locator('[class*="hamburger" i], #menu-X').first();
-      await expect(hamburger).toBeVisible({ timeout: 10_000 });
+      // Desktop: header hamburger. Mobile: the "Menu" button in the bottom
+      // bar — the header hamburger is hidden there (see findVisibleMenuButton).
+      const hamburger = await findVisibleMenuButton(page, isMobile);
+      expect(hamburger, `No visible menu button on ${isMobile ? 'mobile (bottom bar or header)' : 'the desktop header'}`).not.toBeNull();
       async function toggleHamburger() {
-        await page.evaluate(() => {
-          const el = document.querySelector('[class*="hamburger" i], #menu-X');
-          (el as HTMLElement | null)?.click();
-        });
+        await tapMenuButton(hamburger!);
         await page.waitForTimeout(800);
       }
       // Confirmed live on ZI UK: a GEO with searchRequiresSidebarOpen (Step 3
