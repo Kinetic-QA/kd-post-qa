@@ -2404,7 +2404,7 @@ app.post('/upload', async (req, res) => {
 
 // Storage clean-up for the shared OneDrive folder (Reeve, 2026-12-08): lists
 // runs whose screenshots and videos are past the agreed rule (older than 90
-// days AND not among the newest 3 per brand + country AND not pinned with
+// days AND not among the newest 3 runs per brand + country AND not pinned with
 // keep.txt / .keep), and the "Safe to delete" button removes those pictures and videos.
 // report.json / data.json always stay. In STAGING this works on the staging
 // copy's own throwaway folder, never the shared one.
