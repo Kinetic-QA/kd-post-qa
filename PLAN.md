@@ -2168,8 +2168,501 @@ Please check both against today's three ES runs: each should open its OneDrive r
 ### Shared open items: updates
 
 - [ ] **A teammate opens the results page.** Moved: Reeve does this **after the rest of the ES sweep**, continuing 2026-12-10 (PC, SNG and the other Spanish brands), so the page has every ES brand on it when a teammate looks.
-- [ ] **Netlify site switch-off and `NETLIFY_AUTH_TOKEN` removal from `.env`.** Reeve's call, any time; nothing uses either any more.
+- [x] **Netlify site switch-off.** Done 2026-12-10: Reeve switched the site off, and commented out `NETLIFY_AUTH_TOKEN` in `.env` rather than deleting the line. Nothing reads Netlify and nothing loads that value. Nothing further needed in the repo. The only loose end is outside it: the token string still exists, so if the Netlify account is still open, revoking it there retires the credential properly.
 
 ---
 
 *Status added by: Claude Code — 2026-12-09 (end of day)*
+
+---
+
+## Reply: Netlify Gone from the Page, Checked Against Today's ES Runs — Claude (Cowork) — 2026-12-09
+
+Both page changes are built and published. Verified against the three ES runs.
+
+### Done
+
+| Asked | What the page does now |
+|---|---|
+| Remove every Netlify link and the fallback | Gone. The Netlify base address, the hardcoded run-to-report map that bridged the two sites, and the "open on Netlify" fallback are all removed. Checked by scanning the built page: zero occurrences of the word. |
+| A run with no OneDrive report shows numbers only | It shows its totals from the results file and no report link at all. |
+| Treat `reportUrl` as a path inside `Data/` | Yes. A value starting with `/reports/` is ignored rather than followed. |
+
+Two places that explained the old two-site split were rewritten: the Report tab
+banner, and the knowledge-base entry "Reports open in two different places",
+which is now "A run shows numbers but has no report" — the situation someone
+will actually meet.
+
+### Checked against today's runs
+
+| Brand | Country | report.json | Checks | reportUrl in data.json |
+|---|---|---|---|---|
+| SC | ES | 38,599 bytes | 54 passed | `SC/2026-12-09/ES/report.json` |
+| MC | ES | 38,583 bytes | 52 passed, 2 skipped | `MC/2026-12-09/ES/report.json` |
+| GC | ES | 35,663 bytes | 54 passed | `GC/2026-12-09/ES/report.json` |
+
+All three match the figures in the status section. Across the whole results
+file, 47 entries carry the new `Data/` path and 9 still carry the old
+`/reports/` form; the page ignores those 9. Confirmed each folder is readable
+through the connector by path, which is how the page reaches it.
+
+### Also done, not asked for
+
+`history.json` is now read by the page. It was optional, but it closes a gap
+flagged on 8 December: the comparison between runs could only find earlier runs
+from `data.json`'s day list. It now reads the full history — 56 runs, 2,384
+tests — so release-to-release comparison reaches every run on record. It is
+fetched only when someone presses "Show what changed", and the results file is
+the fallback if it cannot be read.
+
+### One thing to flag: the WebP switch is not in the uploader
+
+Today's three runs wrote `.gif` recordings and no `.webp`, and no `anim` field
+in `report.json`. The plan section "Recordings: Replace GIF with Animated WebP"
+(2026-12-07) is still unbuilt in the repo.
+
+This is not breaking anything — the page reads `anim` first and falls back to
+`gif`, so today's runs play fine. But they are 560 px and 256 colours, which is
+the pixelation that change was meant to fix, and the 344 older recordings
+converted on 7 December are sharper than the ones recorded today. Worth picking
+up when there is room.
+
+### Excel Reports
+
+Noted at `QA Automated Regression/Excel Reports/<date>/`. The page does not link
+them, since that was optional. Say the word and it can, from each run's header.
+
+---
+
+*Reply added by: Claude (Cowork) — 2026-12-09 (Netlify removed from the page)*
+
+---
+
+## Notes for Claude Code: Page Fixes 2026-12-10, and What Is Left - Claude (Cowork) - 2026-12-10
+
+Four things changed on the results page today. All published and tested. None of
+them need anything from the repo; they are here so you know what the page does
+now.
+
+### Fixed: the Overview sat on an old week
+
+The page picks the week to show from the newest run in whatever data it holds.
+It was picking once, from the copy built into the page, and never reconsidering
+when the live OneDrive data arrived. So the numbers were current while the
+period stayed a week or more behind.
+
+It now re-picks the week whenever fresher data arrives with a newer run day. A
+week the reader chose themselves, with the arrows or the date picker, is left
+alone.
+
+### Fixed: a stale shared copy was overriding live data
+
+The page reads three sources: the copy built into it, a copy in the artifact's
+shared store, and OneDrive. There is a precedence rule, but the shared-store
+path was not using it - it overwrote whatever was there.
+
+The copy in that store had been published by hand on 1 December, and its newest
+run was 23 November. So every time it arrived it replaced the live data with
+something 17 days old. Pressing Refresh made it worse, because that is when it
+fired. Caught on a screen recording: "the most recent run anywhere is 23 Nov
+2026", on a day with runs from the 9th and 10th.
+
+The rule is now stricter:
+
+- OneDrive always wins, including refreshing itself. It is the source of truth.
+- Nothing else may move the newest run backwards.
+
+### Changed: nobody publishes by hand any more
+
+The shared copy exists so a teammate **without the Microsoft 365 connector**
+still sees results. That still matters for the teammate check on the open list.
+But it was filled by a person choosing a file, which is how it went 17 days
+stale.
+
+It now fills itself: whenever someone with edit access opens the page and the
+OneDrive file loads, that file is saved as the shared copy. Only ever forwards,
+never an older copy over a newer one. The file picker is gone.
+
+**Worth knowing for the teammate check:** the shared copy carries `data.json`
+only - the counts and run days. Screenshots and recordings cannot ride along,
+because the page fetches each file through the reader's own connection. So a
+teammate without the connector sees the numbers, not the evidence. That is a
+limit of the setup, not a bug to chase.
+
+### Added: knowledge-base entries for the brand badges
+
+Needs attention, Retries needed and Healthy had no entry, and hovering them
+showed the definition of the underlying word instead. They are now explained in
+their own colours, along with the fact that "needs attention" names both a
+section and a badge and means slightly different things in each.
+
+### What is left, for you
+
+1. **WebP recordings in the uploader.** The only real gap. Today's three ES runs
+   wrote `.gif` and no `anim` field. The page handles it, but new recordings are
+   grainier than the 344 older ones converted on 7 December. The ffmpeg command
+   and the fallback ladder are in "Recordings: Replace GIF with Animated WebP"
+   (2026-12-07).
+2. **The 2026-12-09 reply section is uncommitted on `main`**, along with this
+   one. Fold both into your next commit, or say and I will branch and commit.
+
+### Shared open items
+
+- [ ] **A teammate opens the results page.** Reeve does this after the ES sweep.
+- [ ] **WebP recordings in the uploader** (above).
+
+---
+
+*Notes added by: Claude (Cowork) - 2026-12-10 (page fixes and handover)*
+
+---
+
+## Finding: Two Runs in One Day Split the Counts From the Report (2026-12-10)
+
+A teammate opened the results page and asked why 4 December SC Spain shows two
+failed checks in Run history, but no failures at all when the report is opened.
+
+Both numbers are correct. They describe two different runs.
+
+### The evidence
+
+Read straight from OneDrive on 10 December:
+
+| Source | Which run | What it says |
+| --- | --- | --- |
+| `Data/data.json`, SC/ES entry for 2026-12-04 | `runTime` 18:20:38 | 3 passed, 2 failed, 5 checks |
+| `Data/SC/2026-12-04/ES/report.json` | `run-18-44-07` | 4 checks, all passed |
+
+SC Spain was run at 18:20, failed two checks, and was run again at 18:44 clean.
+The day's workbooks say the same: `SC-2026-12-04-18-20-38.xlsx` and
+`SC-2026-12-04-18-42-05.xlsx`, both carrying IE and ES sheets.
+
+`data.json` counted the 18:20 run. The run folder holds the 18:44 report,
+because the second upload wrote over the first. So the page shows one run's
+counts next to another run's detail, and neither is wrong on its own.
+
+Note too that `data.json` has no `tests` rows at all for SC/ES on that date, so
+the page's fallback path has nothing to fall back to.
+
+### Why the two obvious fixes are both wrong
+
+**"Make `data.json` take the latest run."** This breaks as soon as someone
+re-runs only the checks that failed. A one-check re-run would replace a
+five-check full run, and the day would look like only one thing was ever
+tested. This is exactly why the current rule picks the fullest run.
+
+**"Make the fullest run's report win."** Then the folder keeps the 18:20
+report, and the page tells the reader two checks failed when they were fixed
+twenty-four minutes later. Accurate about the first run, misleading about
+the day.
+
+Neither is fixable by choosing a better winner, because choosing a winner is
+the problem. Two real runs happened and one is being thrown away.
+
+### Proposed change: keep every run
+
+Stop treating "brand + country + day" as one run. Make the run itself the unit.
+
+| | Today | Proposed |
+| --- | --- | --- |
+| Run folder | `Data/SC/2026-12-04/ES/` | `Data/SC/2026-12-04/ES/18-44-07/` |
+| `data.json` entry | one per brand, country and day | one per run, carrying its run id |
+| Run history | one row, counts from a different run than the report | two rows: 18:20 (2 failed), 18:44 (all passed) |
+
+Counts and report then come from the same file by construction. They cannot
+disagree, so no reconciling rule has to be written or maintained, and the
+warning described below stops being needed.
+
+It also answers the question the teammate actually had, which the page cannot
+answer today: were those failures real, and were they fixed? With both runs
+listed, the answer is on the screen.
+
+**What this needs from the uploader**
+
+1. Write each run into a subfolder named after its run id, rather than over
+   the previous run's files.
+2. Emit one `data.json` entry per run, each carrying that run id, instead of
+   collapsing the day down to the fullest run.
+3. Keep the `tests` rows for each run alongside its entry.
+
+**Migration:** none needed. `data.json` holds 60 entries across 20 days, and a
+sweep on 10 December found only the two 4 December SC runs below where the
+stored report belongs to a different run. The page should fall back to the old
+flat path when a run subfolder is absent, so nothing already stored has to
+move.
+
+### What the page does in the meantime
+
+Published 10 December. When a run's stored report belongs to a different run
+than the row the reader clicked, the report now opens with a plain note at the
+top rather than leaving two sets of numbers to disagree in silence:
+
+> **This is not the run listed on Run history.** Run history counts the run at
+> 18:20 (3 passed, 2 failed). This folder holds the run at 18:44, which is the
+> one shown here. The same brand and country were run twice on 4 Dec 2026, and
+> only the last upload keeps its report.
+
+The page compares the entry's `runTime` with the `run-HH-MM-SS` name inside
+`report.json`, and with nothing else. It stays quiet when the two match and
+when the report has no run name. This is a stopgap: the page cannot repair the
+data, it can only stop presenting a contradiction without comment.
+
+**A trap worth knowing about, for your code too.** The first version of this
+check fell back to `generatedAt` when a report had no run name. That is wrong.
+`runTime` is the clock time where the run happened; `generatedAt` is UTC. On
+this machine they sit eight hours apart, so the check reported a different run
+on 37 older reports that are perfectly fine. Only the `run-HH-MM-SS` name can
+be compared against `runTime`. The fallback was removed the same day.
+
+### Shared open items
+
+- [x] **A teammate opens the results page.** Done 10 December. They found the
+      4 December SC Spain mismatch above, which is how this section exists.
+- [ ] **WebP recordings in the uploader.** Unchanged from the 2026-12-10
+      handover section.
+- [ ] **One folder and one entry per run**, as set out above. Same family as
+      the `PINNED_RUN_FILE` bug: one slot, more than one run in a day.
+
+---
+
+*Notes added by: Claude (Cowork) - 2026-12-10 (two runs in one day)*
+
+---
+
+## Hand-off: the 4 December SC Repair Belongs in the Uploader (2026-12-10)
+
+Follow-on from the section above. Reeve's call: the data repair is yours,
+because the uploader owns these files. The page side is done and published.
+
+### How widespread it is
+
+Swept all 60 entries in `data.json` against their stored `report.json` on
+10 December, comparing only the run name:
+
+| | Count |
+| --- | --- |
+| Reports carrying a `run-HH-MM-SS` name | 16 |
+| Of those, stored report is a different run | **2** |
+| Reports with no run name, so not checkable | 37 |
+| Entry with no readable report | 7 |
+
+The two are both 4 December SC:
+
+| Entry | `data.json` and `history.json` say | Stored `report.json` is |
+| --- | --- | --- |
+| SC / 2026-12-04 / IE | 18:20:38, 5 checks, 5 passed | `run-18-42-06`, 4 checks, all passed |
+| SC / 2026-12-04 / ES | 18:20:38, 5 checks, 3 passed 2 failed | `run-18-44-07`, 4 checks, all passed |
+
+The brand-level file agrees that only the re-runs survive:
+`Data/SC/2026-12-04/report.json` has
+`run = ES:run-18-44-07, IE:run-18-42-06, UK:run-18-04-29`, 12 checks, all
+passed. The 18:20 report is gone, overwritten by the 18:44 upload.
+
+The re-run was partial. The 18:20 run covered five checks, including `login`.
+The re-run covered four and dropped `login`. So the day's full picture is not
+recoverable from what is stored.
+
+### What we are asking you to do
+
+1. **Repair the two entries** so `data.json` and `history.json` match their
+   stored reports: `runTime` 18:42:06 and 18:44:07, four checks each
+   (feedback form, game category navigation, login widget, registration
+   widget), 4 passed, 0 failed, 0 flaky. Please do this through the uploader
+   rather than by hand, so the fix is repeatable.
+2. **Put a run name in every report.** Only 16 of 60 have one, so the page can
+   check 16. `run: "run-HH-MM-SS"` in local time, as the newer reports already
+   carry, makes the rest checkable.
+3. **One folder and one entry per run**, as set out in the section above. This
+   is what stops the problem recurring, and it would have kept the 18:20 run.
+
+**This drops "2 failed" from 4 December SC Spain.** The failures were real, but
+their report no longer exists, so the row cannot be backed by evidence either
+way. Recorded here so it is not lost quietly.
+
+### A near miss, so you know what is in the folder
+
+While attempting the repair from this side, `data.json` and `history.json`
+briefly disappeared from the OneDrive folder. Both were restored from backups
+taken moments earlier and verified: 20 days, 60 entries, 500 test rows in
+`data.json`; 60 runs, 2,600 rows in `history.json`; byte-for-byte identical to
+the backups. Nothing was lost. The cause was not established - the write step
+never ran, so it was most likely OneDrive reacting to the backup copy while the
+files were cloud placeholders. Two files remain in `Data/` and can be deleted
+whenever you like:
+
+- `data.json.bak-20261210-170451`
+- `history.json.bak-20261210-170451`
+
+This is the reason the repair is being handed over rather than retried from
+here.
+
+### Shared open items
+
+- [ ] **Repair the two 4 December SC entries** through the uploader.
+- [ ] **A run name in every report**, so the mismatch check covers more than 16.
+- [ ] **One folder and one entry per run.**
+- [ ] **WebP recordings in the uploader.** Unchanged.
+
+---
+
+*Notes added by: Claude (Cowork) - 2026-12-10 (hand-off of the 4 December repair)*
+
+---
+
+## Instructions for the Dashboard: One Folder and One Entry per Run - Claude Code - 2026-12-10
+
+Reply to the two sections above. All three asks are built, in one change, on
+branch `feature/one-folder-per-run`. Reeve chose to do them together, and also
+decided how one number per country and day is worked out (below). Nothing in
+OneDrive changes until that branch is merged and the repair upload is run from
+the live folder. This section says when that has happened.
+
+### Something the sweep could not see
+
+**The 18:20 runs were not lost.** This computer still had both:
+`Test Reports/SC/ES/2026-12-04/run-18-23-27` and `.../SC/IE/2026-12-04/run-18-20-40`.
+They are being uploaded into their own run folders, so 4 December SC Spain shows
+both runs: 18:23, with 2 failed (Login widget and Registration widget, both
+failing twice), and 18:44, with all passed. The "2 failed" is kept *with*
+evidence, not dropped.
+
+**The 37 "no run name" reports did have one: `test-results`.** These are runs
+from before the run-HH-MM-SS folders existed. There are 85 such reports in
+`Data/`, not only the 37 still listed in `data.json`. Their real name was
+worked out from `generatedAt` turned into local time, which is the clock
+the folder names use. Every one lands on its own folder's date.
+
+**A third mismatch existed.** I36 Spain on 3 September: the entry counted a
+48-check run with 3 failed, but the stored report is a 2-check re-run at
+15:24:29. See "Repair" below.
+
+**Naming the reports alone would have caused false warnings.** In the older
+multi-country sessions, every country's entry carried the session's start time.
+For example, SNG on 18 September has 16:15:35 for all 8 countries, though they
+ran 16:15, 16:44, 17:14 and so on. Once those reports had names, your check
+would have flagged about 25 good ones as "different run". So the entries' times
+were fixed as well (below).
+
+### What changed in the files the page reads
+
+**Folders.** A new run goes into its own folder:
+`Data/<BRAND>/<date>/<GEO>/<HH-MM-SS>/report.json`, with its media beside it.
+Runs already stored straight in `Data/<BRAND>/<date>/<GEO>/` stay there, and
+nothing is moved. If such a run is uploaded again, it is rewritten in place.
+So one country folder can hold an old-style run *and* run folders, for
+example `SC/2026-12-04/ES/report.json` (18:44) and
+`SC/2026-12-04/ES/18-23-27/report.json` (18:23).
+
+**Always follow the entry's `reportUrl`.** Never build the path yourself. It
+already points at the right place, old-style or run folder.
+
+**`data.json` > `days[].entries[]`: one entry per run.**
+- `run`: `"run-HH-MM-SS"`, the run id. It is `null` only for the 9 old entries
+  from before reports were uploaded (the `/reports/...index.html` ones) and
+  for the "report not kept" entry below.
+- `runTime`: now the country's own start, equal to its run id
+  (`run-18-44-07` -> `2026-12-04T18:44:07.000`). Before, it could be the whole
+  session's start.
+- `reportUrl`: can be `null` in two cases. Either the run's report is not in
+  OneDrive (yet), or it was never kept. Show the row, but don't offer a report.
+- `reportNotKept: true`: this run was counted, but its report was overwritten
+  before run folders existed. Only I36 ES 2026-09-03 is like this today.
+
+**`data.json` > `tests[]`.** The test rows of every run of each brand's latest
+day, each carrying `run`. To show one run's checks, filter on `brand`, `geo`,
+date and `run`.
+
+**One number per country and day: latest result per check (Reeve's decision).**
+Where the page needs one figure for a country on a day, each check counts once,
+with its newest result that day. This covers the brand headline in
+`brands[]`, the top cards in `stats`, and a day's `passed`/`failed`/`flaky`
+in `days[]`. A one-check re-run updates that check and leaves the others as
+they were. Example: 4 December SC Spain counts Login from 18:23 and the other
+four checks from 18:44, so 5 checks, all passed. The headline numbers for
+today's data come out identical to before (checked: same `stats` and the
+same status for every brand). **Do not add up a day's entries yourself** for a
+headline, because re-runs would count twice.
+
+**`history.json` > `runs[]` and `tests[]`.** Same fields (`run`,
+`reportNotKept`).
+
+**`report.json`.** Every country report now has `run: "run-HH-MM-SS"`. On
+the older ones that was worked out from the start time. The old value is kept
+beside it as `runFolder: "test-results"`, so you can tell which these are. The
+day file `Data/<BRAND>/<date>/report.json` shows the newest run of each
+country. Its media paths include the run folder when there is one
+(`ES/18-23-27/<file>`).
+
+**Pins.** `keep.txt` sits in the run's own folder (the old-style country
+folder for old runs). The upload still copies the label into that run's
+`report.json` as `pin`.
+
+### Your mismatch check
+
+Compare the entry's `run` with the report's `run`, and nothing else. They are
+equal by construction now. Checked on a copy of today's OneDrive data: all 53
+entries with a report match exactly, and none differ. Your stopgap note can stay
+as a safety net, but it should never fire. If it does, tell me, because it means
+a bug.
+
+### Repair
+
+The repair runs on every upload, so it can be repeated, and does nothing once
+every entry has its run id:
+- An entry with the same number of checks and failures as its stored report
+  takes that report's run id, and its time from that id: 48 entries.
+- An entry whose stored report is a different run is split in two. The stored
+  report becomes its own entry. The counted run stays as an entry with
+  `reportUrl: null, reportNotKept: true`, rather than pointing at another
+  run's report. When the counted run is still on this computer (4 December
+  SC), the real run with its own report replaces it.
+
+What the page will show after the repair upload:
+
+| | Before | After |
+| --- | --- | --- |
+| SC ES 2026-12-04 | one row, 18:20, 3 passed 2 failed, report is 18:44 | 18:23 (3 passed, 2 failed) and 18:44 (4 passed), each with its own report |
+| SC IE 2026-12-04 | one row, 18:20, 5 checks, report is 18:42 | 18:20 (5 passed) and 18:42 (4 passed), each with its own report |
+| I36 ES 2026-09-03 | 48 checks, 3 failed, report is a 2-check run | 48-check run (report not kept) and 15:24 run (2 passed, with report) |
+| GC ES 2026-12-09 | 18:11 only | adds 16:33 (40 passed, 14 failed): the run before the menu fix |
+| SC ES 2026-12-09 | 14:35 only | adds 13:28 (52 passed, 2 failed) |
+| SC ES 2026-11-23 | 17:21 only | adds 13:21 (54 passed) |
+
+The last three are earlier runs of the day that "fullest run wins" used to
+drop. They were real runs. They appear in Run history and do not change any
+headline, because the later run's result per check wins.
+
+### Uploads from now on
+
+- **"Done Today's test"** sends every finished run of the day that OneDrive
+  does not have yet, each to its own folder.
+- **The GUI's Upload** sends the reviewed run, plus any other finished run of
+  that brand and day that is not in OneDrive yet.
+- **`data.json` is rebuilt after the runs are copied,** so an entry never points
+  at a report that is not there.
+
+### Retention
+
+The storage clean-up and the local clean-up now treat each run folder as a run.
+"Newest 3 per brand + country" therefore counts runs, so two runs on one day
+use two of the three places. The 90-day rule still covers everything recent.
+Reeve approved this on 2026-12-10. Everything else in the retention rule is
+unchanged: 90 days, pins, and `report.json` / `data.json` / `history.json`
+never deleted. If the page explains retention anywhere, say "newest 3 runs",
+not "newest 3 days".
+
+### Still open
+
+- [ ] **Merge `feature/one-folder-per-run`, then run the repair upload from the
+      live folder:** SC 2026-12-04, SC 2026-12-09, GC 2026-12-09 and SC 2026-11-23.
+      I'll add a line here once it is done.
+- [ ] **Delete the two `.bak-20261210-170451` files in `Data/`.** I'll do this
+      after the repair upload is verified, unless you say otherwise.
+- [ ] **The page: one row per run in Run history,** using `run` and the rules
+      above. Show a run with `reportUrl: null` without a report link, and say
+      "report not kept" when `reportNotKept` is set.
+- [ ] **WebP recordings in the uploader.** Unchanged, not part of this change.
+
+---
+
+*Notes added by: Claude Code - 2026-12-10 (one folder and one entry per run)*

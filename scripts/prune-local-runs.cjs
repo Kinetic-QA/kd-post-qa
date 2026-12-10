@@ -5,8 +5,10 @@
 //
 // An older day folder (Test Reports/<BRAND>/<GEO>/<date>/) is deleted ONLY when
 // it is safe to:
-//   - OneDrive has that run: Data/<BRAND>/<date>/<GEO>/report.json. A day never
-//     uploaded is kept and listed, never uploaded behind your back.
+//   - OneDrive has a run of that day: Data/<BRAND>/<date>/<GEO>/<HH-MM-SS>/report.json
+//     (since 2026-12-10) or Data/<BRAND>/<date>/<GEO>/report.json (before). A day never
+//     uploaded is kept and listed, never uploaded behind your back. (Uploads
+//     send every finished run of the day since 2026-12-10.)
 //   - and this computer is not the only copy of its screenshots and recordings:
 //     when the OneDrive retention rule means to keep the run's media (among the
 //     newest 3 for its brand + country in OneDrive, or 90 days old or newer, or
@@ -39,6 +41,7 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const EXCLUDE_BRANDS = new Set(['TESTORDER']);
 const RECORDING_EXT = /\.(webp|gif|webm)$/i;
 const { readPin } = require('../helpers/run-pin.cjs');
+const { runDirsIn } = require('../helpers/run-id.cjs');
 const { ageInDays } = require('./retention-cleanup.cjs');
 const { excelInOneDrive } = require('../helpers/onedrive-excel.cjs');
 
@@ -98,7 +101,10 @@ function pruneLocalRuns({ root, oneDriveDir, brands = null, keep = 3, dryRun = f
     const oneDriveDates = fs.existsSync(oneDriveBrand)
       ? fs.readdirSync(oneDriveBrand, { withFileTypes: true }).filter(e => e.isDirectory() && DATE_RE.test(e.name)).map(e => e.name).sort().reverse()
       : [];
-    const inOneDrive = (date, geo) => fs.existsSync(path.join(oneDriveBrand, date, geo, 'report.json'));
+    // A run of that day is in OneDrive: in its own run folder (since
+    // 2026-12-10) or straight in the country folder (before).
+    const runsInOneDrive = (date, geo) => runDirsIn(path.join(oneDriveBrand, date, geo));
+    const inOneDrive = (date, geo) => runsInOneDrive(date, geo).length > 0;
     const newestInOneDrive = geo => oneDriveDates.filter(d => inOneDrive(d, geo)).slice(0, ONEDRIVE_KEEP_LAST);
     // The OneDrive retention rule keeps a run's media while it is among the
     // newest 3 for its brand + country, OR 90 days old or newer, OR pinned
@@ -106,7 +112,7 @@ function pruneLocalRuns({ root, oneDriveDir, brands = null, keep = 3, dryRun = f
     const mediaIsKept = (date, geo) =>
       newestInOneDrive(geo).includes(date) ||
       ageInDays(date, today) <= ONEDRIVE_KEEP_DAYS ||
-      readPin(path.join(oneDriveBrand, date, geo)) !== null;
+      [path.join(oneDriveBrand, date, geo), ...runsInOneDrive(date, geo).map(r => r.dir)].some(d => readPin(d) !== null);
     // This computer holds the only screenshots and recordings of a run that rule keeps.
     const isOnlyMediaCopy = (date, geo) =>
       mediaIsKept(date, geo) && !hasRecordings(path.join(oneDriveBrand, date, geo));

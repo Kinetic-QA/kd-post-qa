@@ -2339,7 +2339,9 @@ app.post('/upload', async (req, res) => {
   }
   for (const [geo, folder] of Object.entries(rawFolders as Record<string, string>)) pinnedFolders[geo] = String(folder);
 
-  const build = await runNodeScript(['dashboard/build-data.cjs'], { PINNED_RUN_FILE: excelReportFile });
+  // Every run keeps its own entry (2026-12-10), so the snapshot needs no pin;
+  // the upload below pins the files to the reviewed run.
+  const build = await runNodeScript(['dashboard/build-data.cjs']);
   if (build.code !== 0) {
     res.status(500).json({ error: 'dashboard/build-data.cjs failed.', output: build.output });
     return;
@@ -2406,12 +2408,15 @@ app.post('/upload', async (req, res) => {
 // keep.txt / .keep), and the "Safe to delete" button removes those pictures and videos.
 // report.json / data.json always stay. In STAGING this works on the staging
 // copy's own throwaway folder, never the shared one.
-type RetentionRun = { brand: string; date: string; geo: string; age: number; keepReasons: string[]; media: { path: string; bytes: number }[] };
+type RetentionRun = { brand: string; date: string; geo: string; run: string | null; age: number; keepReasons: string[]; media: { path: string; bytes: number }[] };
 const { planRetention, applyRetention } = require('../scripts/retention-cleanup.cjs') as {
   planRetention: (dataDir: string, opts: { today: string }) => { runs: RetentionRun[]; ignored: string[] };
   applyRetention: (plan: { runs: RetentionRun[] }) => { files: number; bytes: number; failed: string[] };
 };
 const { oneDriveDataDir } = require('../helpers/onedrive-upload.cjs') as { oneDriveDataDir: () => { dir: string; staging: boolean } };
+
+// One run per run folder since 2026-12-10, so a run's key includes its folder.
+const retentionKey = (r: RetentionRun) => `${r.brand}/${r.date}/${r.geo}${r.run ? `/${r.run}` : ''}`;
 
 function storagePlan() {
   const { dir, staging } = oneDriveDataDir();
@@ -2427,9 +2432,9 @@ app.get('/storage', (_req, res) => {
       folder: dir,
       staging,
       totalRuns: plan.runs.length,
-      pinned: plan.runs.filter(r => r.keepReasons.some(k => k.startsWith('pinned'))).map(r => `${r.brand} ${r.geo} ${r.date}`),
+      pinned: plan.runs.filter(r => r.keepReasons.some(k => k.startsWith('pinned'))).map(r => `${r.brand} ${r.geo} ${r.date}${r.run ? ` ${r.run}` : ''}`),
       toClean: toClean.map(r => ({
-        key: `${r.brand}/${r.date}/${r.geo}`, brand: r.brand, geo: r.geo, date: r.date, age: r.age,
+        key: retentionKey(r), brand: r.brand, geo: r.geo, date: r.date, run: r.run, age: r.age,
         files: r.media.length, bytes: r.media.reduce((n, m) => n + m.bytes, 0),
       })),
     });
@@ -2448,7 +2453,7 @@ app.post('/storage/clean', (req, res) => {
   }
   try {
     const { staging, toClean } = storagePlan();
-    const chosen = toClean.filter(r => keys.has(`${r.brand}/${r.date}/${r.geo}`));
+    const chosen = toClean.filter(r => keys.has(retentionKey(r)));
     const done = applyRetention({ runs: chosen });
     res.json({
       staging,

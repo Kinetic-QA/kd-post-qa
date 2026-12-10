@@ -68,7 +68,9 @@ function run(cmd, extraEnv = {}) {
 
   run('node dashboard/build-data.cjs');
 
-  // Per brand: upload to OneDrive (newest run per GEO for the date). Only when
+  // Per brand: upload to OneDrive (every finished run of the date that OneDrive
+  // does not have yet, each in its own run folder; it also rebuilds data.json
+  // once the runs are there). Only when
   // that went through are the traces of passed/skipped tests removed; failed
   // and flaky tests keep theirs.
   const keepTraces = process.argv.includes('--keep-traces');
