@@ -3748,7 +3748,7 @@ async function checkStorage() {
       return;
     }
     const total = data.toClean.reduce((n, r) => n + r.bytes, 0);
-    const rows = data.toClean.map(r => `<tr><td>${escapeHtml(r.brand)}</td><td>${escapeHtml(r.geo)}</td><td>${escapeHtml(r.date)}</td><td>${r.age} days</td><td>${r.files}</td><td>${fmtMb(r.bytes)}</td></tr>`).join('');
+    const rows = data.toClean.map(r => `<tr><td>${escapeHtml(r.brand)}</td><td>${escapeHtml(r.geo)}</td><td>${escapeHtml(r.date)}${r.run ? ` ${escapeHtml(r.run.replace(/-/g, ':'))}` : ''}</td><td>${r.age} days</td><td>${r.files}</td><td>${fmtMb(r.bytes)}</td></tr>`).join('');
     storageResult.innerHTML = `${where}
       <div class="runs-table-wrap"><table class="runs-table storage-table">
         <thead><tr><th>Brand</th><th>Country</th><th>Run date</th><th>Age</th><th>Pictures &amp; videos</th><th>Size</th></tr></thead>

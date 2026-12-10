@@ -12,12 +12,21 @@ const fs = require('fs');
 const path = require('path');
 const { portForKey } = require('./report-port.cjs');
 
+// Every run-<HH-MM-SS> folder of a brand + country + day that finished with
+// results, oldest first.
+function finishedRuns(reportsRoot, brand, geo, date) {
+  const dayDir = path.join(reportsRoot, brand, geo, date);
+  if (!fs.existsSync(dayDir)) return [];
+  return fs.readdirSync(dayDir, { withFileTypes: true })
+    .filter(e => e.isDirectory() && /^run-/.test(e.name) && fs.existsSync(path.join(dayDir, e.name, 'test-results', 'results.json')))
+    .map(e => e.name)
+    .sort();
+}
+
 function findRunFolder(reportsRoot, brand, geo, date, pinnedReportFolder) {
   const dayDir = path.join(reportsRoot, brand, geo, date);
   if (!fs.existsSync(dayDir)) throw new Error(`No ${brand} ${geo} results for ${date} on this computer.`);
-  const runs = fs.readdirSync(dayDir, { withFileTypes: true })
-    .filter(e => e.isDirectory() && /^run-/.test(e.name) && fs.existsSync(path.join(dayDir, e.name, 'test-results', 'results.json')))
-    .map(e => e.name);
+  const runs = finishedRuns(reportsRoot, brand, geo, date);
   if (runs.length === 0) throw new Error(`${brand} ${geo} ${date} has no finished run with results to upload.`);
 
   if (pinnedReportFolder) {
@@ -34,4 +43,4 @@ function findRunFolder(reportsRoot, brand, geo, date, pinnedReportFolder) {
   return path.join(dayDir, newest);
 }
 
-module.exports = { findRunFolder };
+module.exports = { findRunFolder, finishedRuns };

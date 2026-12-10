@@ -7,19 +7,23 @@
 // local Test Reports/ folder).
 //
 // Usage: node dashboard/build-data.cjs
-//   PINNED_RUN_FILE=SC-2026-09-29-14-53-00 node dashboard/build-data.cjs
-// PINNED_RUN_FILE (set by the GUI's Upload button) makes that one combined
-// workbook the source for the countries it contains on its brand+date, so a
-// later, different run of the same country that day can't replace the run that
-// was just reviewed. Countries the pinned workbook doesn't contain still come
-// from their own runs (one result per brand + date + country, 2026-12-04 fix:
-// uploading SC ES+IE at 18:42 used to drop SC UK run at 18:04).
 // The GUI's Upload button and upload-todays-results.cjs run this before every upload.
+//
+// One entry per run (2026-12-10, PLAN.md "Finding: Two Runs in One Day..."):
+// every run keeps its own entry and test rows, tagged with its run id
+// ("run-HH-MM-SS", helpers/run-id.cjs), and Run history lists each one. Before
+// this, only the fullest run of a brand + country + day was kept, so the counts
+// could come from one run while the stored report was another (4 Dec SC ES).
+// Where one number per country and day is needed (the brand headline, the top
+// cards, a day's totals) each check counts once, with its newest result that
+// day (Reeve, 2026-12-10).
 
 const fs = require('fs');
 const path = require('path');
 const ExcelJS = require('exceljs');
-const { loadOneDriveBase, mergeWithOneDrive } = require('./onedrive-history.cjs');
+const { loadOneDriveBase, mergeWithOneDrive, repairBase, runKey, dayKey } = require('./onedrive-history.cjs');
+const { runIdOfFolder, runIdOfReport, runFolderOf, runTimeOf, reportUrlFor } = require('../helpers/run-id.cjs');
+const { portForKey } = require('../helpers/report-port.cjs');
 
 // QA_DATA_ROOT: read another folder's Test Reports/ + combined-reports/ (staging
 // uses it to check a snapshot against the live folder's real runs). The snapshot is
@@ -49,10 +53,37 @@ function humanizeSpecName(base) {
 function parseXlsxRunInfo(filePath, fileName) {
   const m = fileName.match(/_(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})(?:_(\d+))?\.xlsx$/);
   if (m) {
-    const [, datePart, hh, mm, ss, ms] = m;
-    return { runTime: `${datePart}T${hh}:${mm}:${ss}.${ms}` };
+    const [, datePart, hh, mm, ss, ms, port] = m;
+    return { runTime: `${datePart}T${hh}:${mm}:${ss}.${ms}`, port: port ? Number(port) : null };
   }
-  return { runTime: fs.statSync(filePath).mtime.toISOString() };
+  return { runTime: fs.statSync(filePath).mtime.toISOString(), port: null };
+}
+
+// The run-HH-MM-SS folders of one brand + country + day on this computer.
+function localRunIds(brand, geo, date) {
+  const dayDir = path.join(ROOT, 'Test Reports', brand, geo, date);
+  if (!fs.existsSync(dayDir)) return [];
+  return fs.readdirSync(dayDir, { withFileTypes: true })
+    .filter(e => e.isDirectory() && /^run-\d{2}-\d{2}-\d{2}$/.test(e.name))
+    .map(e => e.name)
+    .sort();
+}
+
+// Which run folder a combined workbook's country sheet came from. A GUI
+// session (one workbook, token = when it started) runs its countries one after
+// another, each in its own run-HH-MM-SS folder, so a country's run is its first
+// folder from the session's start up to the next session of that brand and day.
+function runIdForSession(brand, geo, date, token, nextToken) {
+  const from = `run-${token}`;
+  const until = nextToken ? `run-${nextToken}` : null;
+  return localRunIds(brand, geo, date).find(r => r >= from && (!until || r < until)) || null;
+}
+
+// Which run folder a loose per-country workbook came from: its file name ends
+// in the run's report port, worked out from the folder name (helpers/report-port.cjs).
+function runIdForPort(brand, geo, date, port) {
+  if (!port) return null;
+  return localRunIds(brand, geo, date).find(r => portForKey(`${brand}-${geo}-${date}-${r.slice('run-'.length)}`) === port) || null;
 }
 
 // Detail table starts at row 12 (Test File/Test Name/Status in cols 1-3) —
@@ -75,43 +106,16 @@ function extractTestRows(sheet) {
   return rows;
 }
 
-// Where the run's results live in the shared OneDrive folder, relative to
-// Data/ (the folder data.json itself sits in): <BRAND>/<date>/<GEO>/report.json,
-// written by helpers/onedrive-upload.cjs.
-function reportUrlFor(brand, date, geo) {
-  return `${brand}/${date}/${geo}/report.json`;
-}
-
-const PINNED_RUN_FILE = process.env.PINNED_RUN_FILE || null;
-const PINNED_MATCH = PINNED_RUN_FILE ? PINNED_RUN_FILE.match(/^([A-Za-z0-9]+)-(\d{4}-\d{2}-\d{2})-\d{2}-\d{2}-\d{2}$/) : null;
-if (PINNED_RUN_FILE && !PINNED_MATCH) {
-  console.error(`PINNED_RUN_FILE "${PINNED_RUN_FILE}" is not a <BRAND>-<date>-<HH-MM-SS> workbook name.`);
-  process.exit(1);
-}
-// The countries in the pinned workbook (sheet names, minus Summary and any
-// -mobile suffix). Filled once by loadPinnedGeos() before scanning.
-let PINNED_GEOS = new Set();
-
-async function loadPinnedGeos() {
-  if (!PINNED_MATCH) return;
-  const file = path.join(ROOT, 'combined-reports', `${PINNED_RUN_FILE}.xlsx`);
-  const wb = new ExcelJS.Workbook();
-  try {
-    await wb.xlsx.readFile(file);
-  } catch (err) {
-    console.error(`PINNED_RUN_FILE "${PINNED_RUN_FILE}": could not read ${file} (${err.message}).`);
-    process.exit(1);
-  }
-  const geos = new Set();
-  wb.eachSheet(sheet => { if (sheet.name !== 'Summary') geos.add(sheet.name.replace(/-mobile$/, '')); });
-  PINNED_GEOS = geos;
-}
-
-const isPinnedDay = (brand, date) => Boolean(PINNED_MATCH) && brand === PINNED_MATCH[1] && date === PINNED_MATCH[2];
-// A country the pinned run covers, read from anything other than the pinned
-// workbook: skip it, the pinned run is the one that counts for it.
-const isSupersededByPin = (brand, date, geo, file) =>
-  isPinnedDay(brand, date) && PINNED_GEOS.has(geo) && file !== `${PINNED_RUN_FILE}.xlsx`;
+// A run as an entry: with a run id it gets that run's own runTime and the path
+// of its own folder in OneDrive (Data/<BRAND>/<date>/<GEO>/<HH-MM-SS>/report.json,
+// corrected later to the old flat path if OneDrive holds it there). Without
+// one (its run folder is no longer on this computer) it keeps the workbook's
+// time and the old flat path.
+const withRun = (brand, geo, date, run, runTime) => ({
+  run,
+  runTime: run ? runTimeOf(date, run) : runTime,
+  reportUrl: reportUrlFor(brand, date, geo, run),
+});
 
 async function scanRunReports() {
   const rootDir = path.join(ROOT, 'Test Reports');
@@ -145,10 +149,6 @@ async function scanRunReports() {
       for (const dateEntry of fs.readdirSync(geoDir, { withFileTypes: true })) {
         if (!dateEntry.isDirectory() || !/^\d{4}-\d{2}-\d{2}$/.test(dateEntry.name)) continue;
         if (combinedKeys.has(`${brand.name}|${geo.name}|${dateEntry.name}`)) continue;
-        // Loose per-GEO workbooks have no run token to match against the pin, so
-        // for a country the pinned run covers, only the pinned workbook counts.
-        // Other countries of that day are still read.
-        if (isPinnedDay(brand.name, dateEntry.name) && PINNED_GEOS.has(geo.name)) continue;
         const dateDir = path.join(geoDir, dateEntry.name);
 
         const xlsxFiles = fs.readdirSync(dateDir).filter(f => f.endsWith('.xlsx'));
@@ -156,7 +156,9 @@ async function scanRunReports() {
         for (const file of xlsxFiles) {
           try {
             const filePath = path.join(dateDir, file);
-            const { runTime } = parseXlsxRunInfo(filePath, file);
+            const parsed = parseXlsxRunInfo(filePath, file);
+            const run = runIdForPort(brand.name, geo.name, dateEntry.name, parsed.port);
+            const at = withRun(brand.name, geo.name, dateEntry.name, run, parsed.runTime);
             const wb = new ExcelJS.Workbook();
             await wb.xlsx.readFile(filePath);
 
@@ -179,8 +181,10 @@ async function scanRunReports() {
                   spec: row.spec,
                   testName: row.testName,
                   status: row.status,
-                  reportUrl: reportUrlFor(brand.name, dateEntry.name, geo.name),
-                  runTime,
+                  reportUrl: at.reportUrl,
+                  run: at.run,
+                  runTime: at.runTime,
+                  src: filePath,
                 });
               }
             });
@@ -189,10 +193,12 @@ async function scanRunReports() {
               brand: brand.name,
               geo: geo.name,
               date: dateEntry.name,
-              runTime,
+              run: at.run,
+              runTime: at.runTime,
+              src: filePath,
               total, passed, failed, skipped, flaky,
               specs: [...specSet].sort((a, b) => a.localeCompare(b)),
-              reportUrl: reportUrlFor(brand.name, dateEntry.name, geo.name),
+              reportUrl: at.reportUrl,
             });
           } catch {
             // Skip a corrupt/partially-written workbook rather than failing
@@ -206,26 +212,26 @@ async function scanRunReports() {
   reports.push(...combined.reports);
   tests.push(...combined.tests);
 
-  return keepFullRunPerGeoDay(reports, tests);
+  return oneEntryPerRun(reports, tests);
 }
 
-// Several runs of the same brand+GEO on the same day (e.g. a one-spec re-run
-// after the full run) were all being added together, inflating the totals and
-// the pass rate (confirmed live: SNG AB 2026-09-28 = full 54-test run + a
-// 1-test "feedback form" re-run, shown as 55). Only the fullest run of each
-// brand+GEO+day counts — most tests executed, newest wins a tie — and its
-// tests are kept with it; the smaller re-runs are dropped from the snapshot.
-function keepFullRunPerGeoDay(reports, tests) {
-  const keyOf = r => `${r.brand}|${r.geo}|${r.date}`;
-  const winners = new Map();
+// Every run stays (2026-12-10). Only the same run read twice is merged: two
+// workbooks tied to the same run folder, or two runs with no run id at the
+// same time. The run without a run id keeps "run": null in its entry.
+function oneEntryPerRun(reports, tests) {
+  const idOf = r => `${runKey(r)}|${r.run ? '' : r.runTime}`;
+  const kept = new Map();
   for (const r of reports) {
-    const cur = winners.get(keyOf(r));
-    if (!cur || r.total > cur.total || (r.total === cur.total && r.runTime > cur.runTime)) winners.set(keyOf(r), r);
+    const cur = kept.get(idOf(r));
+    if (!cur || r.total > cur.total) kept.set(idOf(r), r);
   }
-  const keptReports = reports.filter(r => winners.get(keyOf(r)) === r);
+  // A test row belongs to the workbook it was read from (src), so only the
+  // kept workbook's rows stay, desktop and mobile copies included.
+  const keptSrc = new Set([...kept.values()].map(r => `${idOf(r)}|${r.src}`));
+  const keptReports = [...kept.values()].map(({ src, ...r }) => ({ ...r, run: r.run || null }));
   const keptTests = tests
-    .filter(t => winners.get(keyOf(t)).runTime === t.runTime)
-    .map(({ runTime, ...rest }) => rest);
+    .filter(t => keptSrc.has(`${idOf(t)}|${t.src}`))
+    .map(({ runTime, src, ...rest }) => ({ ...rest, run: rest.run || null }));
   return {
     reports: keptReports.sort((a, b) => b.date.localeCompare(a.date)),
     tests: keptTests.sort((a, b) => b.date.localeCompare(a.date)),
@@ -238,19 +244,35 @@ async function scanCombinedReports() {
   const tests = [];
   if (!fs.existsSync(combinedDir)) return { reports, tests };
 
-  for (const file of fs.readdirSync(combinedDir)) {
-    // The trailing -<HH-mm-ss> run token (added when the GUI's /run creates
-    // the session — see gui/server.ts's excelReportFile) tells us exactly
-    // which session this workbook belongs to; older files written before
-    // that token existed still match via the optional group and fall back
-    // to file mtime below. No trailing Z: the token is this machine's local
-    // wall clock, not UTC (see helpers/run-token.cjs).
-    const match = file.match(/^([A-Za-z0-9]+)-(\d{4}-\d{2}-\d{2})(?:-(\d{2}-\d{2}-\d{2}))?\.xlsx$/);
-    if (!match) continue;
-    const [, brand, date, token] = match;
+  // The trailing -<HH-mm-ss> run token (added when the GUI's /run creates
+  // the session — see gui/server.ts's excelReportFile) tells us exactly
+  // which session this workbook belongs to; older files written before
+  // that token existed still match via the optional group and fall back
+  // to file mtime below. No trailing Z: the token is this machine's local
+  // wall clock, not UTC (see helpers/run-token.cjs).
+  const NAME_RE = /^([A-Za-z0-9]+)-(\d{4}-\d{2}-\d{2})(?:-(\d{2}-\d{2}-\d{2}))?\.xlsx$/;
+  const files = fs.readdirSync(combinedDir).filter(f => NAME_RE.test(f));
+  // Every session start per brand + day, to tell where one session's runs end.
+  const tokensByDay = new Map();
+  for (const f of files) {
+    const [, brand, date, token] = f.match(NAME_RE);
+    if (!token) continue;
+    if (!tokensByDay.has(`${brand}|${date}`)) tokensByDay.set(`${brand}|${date}`, []);
+    tokensByDay.get(`${brand}|${date}`).push(token);
+  }
+  for (const list of tokensByDay.values()) list.sort();
+
+  for (const file of files) {
+    const [, brand, date, token] = file.match(NAME_RE);
     const runTime = token
       ? `${date}T${token.replace(/-/g, ':')}.000`
       : fs.statSync(path.join(combinedDir, file)).mtime.toISOString();
+    const nextToken = token ? (tokensByDay.get(`${brand}|${date}`) || []).find(t => t > token) : null;
+    const atFor = new Map();
+    const at = geo => {
+      if (!atFor.has(geo)) atFor.set(geo, withRun(brand, geo, date, token ? runIdForSession(brand, geo, date, token, nextToken) : null, runTime));
+      return atFor.get(geo);
+    };
 
     try {
       const wb = new ExcelJS.Workbook();
@@ -261,7 +283,6 @@ async function scanCombinedReports() {
       wb.eachSheet(sheet => {
         if (sheet.name === 'Summary') return;
         const geo = sheet.name.replace(/-mobile$/, '');
-        if (isSupersededByPin(brand, date, geo, file)) return;
         if (!byGeo.has(geo)) {
           byGeo.set(geo, { total: 0, passed: 0, failed: 0, skipped: 0, flaky: 0, specs: new Set() });
         }
@@ -274,16 +295,18 @@ async function scanCombinedReports() {
 
         for (const row of extractTestRows(sheet)) {
           agg.specs.add(row.spec);
-          tests.push({ date, brand, geo, spec: row.spec, testName: row.testName, status: row.status, reportUrl: reportUrlFor(brand, date, geo), runTime });
+          const a = at(geo);
+          tests.push({ date, brand, geo, spec: row.spec, testName: row.testName, status: row.status, reportUrl: a.reportUrl, run: a.run, runTime: a.runTime, src: file });
         }
       });
 
       for (const [geo, agg] of byGeo) {
+        const a = at(geo);
         reports.push({
-          brand, geo, date, runTime,
+          brand, geo, date, run: a.run, runTime: a.runTime, src: file,
           total: agg.total, passed: agg.passed, failed: agg.failed, skipped: agg.skipped, flaky: agg.flaky,
-          specs: [...agg.specs].sort((a, b) => a.localeCompare(b)),
-          reportUrl: reportUrlFor(brand, date, geo),
+          specs: [...agg.specs].sort((a2, b) => a2.localeCompare(b)),
+          reportUrl: a.reportUrl,
         });
       }
     } catch {
@@ -453,33 +476,135 @@ const SCOPED_BRANDS = new Set(RELEASE_SCOPE.brands);
 const SINCE_DATE = RELEASE_SCOPE.sinceDate || '0000-00-00';
 const inScope = r => SCOPED_BRANDS.has(r.brand) && r.date >= SINCE_DATE;
 
+// One result per brand + country + day, from all of that day's runs: each
+// check counts once, with its newest result (Reeve, 2026-12-10). A one-check
+// re-run updates that check and leaves the rest of the day's checks as they
+// were. When a run of the day has no test rows to go by (an old entry rebuilt
+// from data.json), the newest run's own counts are used instead.
+// The workbook's " (passed after retry)" / " (failed even after retry)" suffix
+// is ignored when matching a check across runs.
+const plainTestName = name => String(name).replace(/ \((?:passed after retry|failed even after retry)\)$/, '');
+
+function latestResultPerCheck(runs, tests) {
+  const testsByRun = new Map();
+  for (const t of tests) {
+    const k = runKey(t);
+    if (!testsByRun.has(k)) testsByRun.set(k, []);
+    testsByRun.get(k).push(t);
+  }
+  const byDay = new Map();
+  for (const r of runs) {
+    if (!byDay.has(dayKey(r))) byDay.set(dayKey(r), []);
+    byDay.get(dayKey(r)).push(r);
+  }
+  const results = [];
+  const effectiveTests = [];
+  for (const dayRuns of byDay.values()) {
+    dayRuns.sort((a, b) => String(a.runTime).localeCompare(String(b.runTime)));
+    const newest = dayRuns[dayRuns.length - 1];
+    const base = { brand: newest.brand, geo: newest.geo, date: newest.date, runs: dayRuns.length };
+    const allHaveRows = dayRuns.every(r => (testsByRun.get(runKey(r)) || []).length > 0);
+    // Two runs with no run id share one key, so their rows cannot be told apart.
+    const idsUnique = new Set(dayRuns.map(runKey)).size === dayRuns.length;
+    if (dayRuns.length === 1 || !allHaveRows || !idsUnique) {
+      const { total, passed, failed, skipped, flaky, specs } = newest;
+      results.push({ ...base, total, passed, failed, skipped, flaky, specs });
+      effectiveTests.push(...(testsByRun.get(runKey(newest)) || []));
+      continue;
+    }
+    // The desktop and mobile copies of a check share its name (one per sheet,
+    // desktop first), so the nth row of that name in a run is the nth copy.
+    const byCheck = new Map();
+    for (const r of dayRuns) {
+      const seen = new Map();
+      for (const t of testsByRun.get(runKey(r))) {
+        const name = `${t.spec}|${plainTestName(t.testName)}`;
+        const n = seen.get(name) || 0;
+        seen.set(name, n + 1);
+        byCheck.set(`${name}|${n}`, t);
+      }
+    }
+    const rows = [...byCheck.values()];
+    const count = s => rows.filter(t => t.status === s).length;
+    const flaky = count('flaky');
+    results.push({
+      ...base,
+      total: rows.length, passed: count('passed') + flaky, failed: count('failed'), skipped: count('skipped'), flaky,
+      specs: [...new Set(rows.map(t => t.spec))].sort((a, b) => a.localeCompare(b)),
+    });
+    effectiveTests.push(...rows);
+  }
+  return { results, effectiveTests };
+}
+
+// Where OneDrive actually holds each run. Runs uploaded before 2026-12-10 sit
+// in the country folder itself, not in a run folder; an entry points there when
+// the report found there is that same run. A run whose report is not in
+// OneDrive (yet) gets no report link rather than a link to nothing; the upload
+// rebuilds this file once it has copied the runs (helpers/onedrive-upload.cjs).
+function pointAtStoredReports(runs, tests, dataDir) {
+  if (!dataDir) return { runs, tests };
+  const flatRunId = new Map();
+  const flatIdOf = (brand, date, geo) => {
+    const k = `${brand}|${date}|${geo}`;
+    if (!flatRunId.has(k)) {
+      let id = null;
+      try {
+        const p = path.join(dataDir, brand, date, geo, 'report.json');
+        if (fs.existsSync(p)) id = runIdOfReport(JSON.parse(fs.readFileSync(p, 'utf8')));
+      } catch { id = null; }
+      flatRunId.set(k, id);
+    }
+    return flatRunId.get(k);
+  };
+  const urlOf = r => {
+    if (!r.run) return r.reportUrl;
+    const own = reportUrlFor(r.brand, r.date, r.geo, r.run);
+    if (fs.existsSync(path.join(dataDir, ...own.split('/')))) return own;
+    return flatIdOf(r.brand, r.date, r.geo) === r.run ? `${r.brand}/${r.date}/${r.geo}/report.json` : null;
+  };
+  const urls = new Map(runs.map(r => [runKey(r), urlOf(r)]));
+  return {
+    runs: runs.map(r => ({ ...r, reportUrl: urls.get(runKey(r)) })),
+    tests: tests.map(t => (t.run && urls.has(runKey(t)) ? { ...t, reportUrl: urls.get(runKey(t)) } : t)),
+  };
+}
+
 async function main() {
-  await loadPinnedGeos();
-  if (PINNED_MATCH) console.log(`Pinned run ${PINNED_RUN_FILE}: countries ${[...PINNED_GEOS].join(', ') || '(none)'}.`);
+  if (process.env.PINNED_RUN_FILE) console.log('PINNED_RUN_FILE is no longer needed: every run is kept with its own entry.');
   const { reports: scannedRuns, tests: scannedTests } = await scanRunReports();
 
   // Build on top of what the shared OneDrive folder already holds instead of
   // only this machine's Test Reports/, so uploading from one laptop never
   // removes runs that were tested on another (MERGE_WITH_ONEDRIVE=0 turns this off).
   let merged = { runs: scannedRuns, tests: scannedTests };
+  let dataDir = null;
   if (process.env.MERGE_WITH_ONEDRIVE !== '0') {
-    const base = await loadOneDriveBase();
-    const isPinned = r => isPinnedDay(r.brand, r.date) && PINNED_GEOS.has(r.geo);
-    merged = mergeWithOneDrive(base, { runs: scannedRuns, tests: scannedTests }, isPinned);
-    console.log(`Merged with OneDrive (${base.source}): ${base.runs.length} run(s) in OneDrive + ${scannedRuns.length} on this machine -> ${merged.runs.length}.`);
+    const loaded = await loadOneDriveBase();
+    dataDir = loaded.dir;
+    const repaired = repairBase(loaded, dataDir);
+    for (const line of repaired.log) console.log(line);
+    merged = mergeWithOneDrive(repaired, { runs: scannedRuns, tests: scannedTests });
+    console.log(`Merged with OneDrive (${loaded.source}): ${loaded.runs.length} run(s) in OneDrive + ${scannedRuns.length} on this machine -> ${merged.runs.length}.`);
   }
-  const allRuns = merged.runs.filter(inScope);
-  const allTests = merged.tests.filter(inScope);
+  merged = pointAtStoredReports(merged.runs, merged.tests, dataDir);
+  const byNewest = (a, b) => b.date.localeCompare(a.date) || String(b.runTime || '').localeCompare(String(a.runTime || ''));
+  const allRuns = merged.runs.filter(inScope).sort(byNewest);
+  const runTimeOfRun = new Map(allRuns.map(r => [runKey(r), r.runTime]));
+  const allTests = merged.tests.filter(inScope)
+    .sort((a, b) => b.date.localeCompare(a.date) || String(runTimeOfRun.get(runKey(b)) || '').localeCompare(String(runTimeOfRun.get(runKey(a)) || '')));
 
   if (allRuns.length === 0) {
     console.log(`No runs found for release-scope brands (${[...SCOPED_BRANDS].join(', ')}) — writing an empty snapshot.`);
   }
 
-  const currentRuns = latestRunsPerBrand(allRuns);
-  const currentDates = new Set(currentRuns.map(r => r.date));
+  const { results: dayResults, effectiveTests } = latestResultPerCheck(allRuns, allTests);
+  const currentResults = latestRunsPerBrand(dayResults);
+  const currentDates = new Set(currentResults.map(r => r.date));
   const currentTests = attachTriage(allTests.filter(t => currentDates.has(t.date)));
+  const currentEffectiveTests = attachTriage(effectiveTests.filter(t => currentDates.has(t.date)));
 
-  const stats = currentRuns.reduce(
+  const stats = currentResults.reduce(
     (acc, r) => {
       acc.totalRuns += 1;
       acc.totalPassed += r.passed;
@@ -498,21 +623,26 @@ async function main() {
   stats.totalTests = totalExecuted;
   stats.passRatePct = totalExecuted > 0 ? Math.round((stats.totalPassed / totalExecuted) * 1000) / 10 : null;
 
+  // Run history: one entry per run. A day's totals count each check once
+  // (latest result per check), so a re-run does not count twice.
   const byDate = new Map();
-  for (const r of allRuns) {
+  for (const r of dayResults) {
     if (!byDate.has(r.date)) byDate.set(r.date, { date: r.date, passed: 0, failed: 0, flaky: 0, entries: [] });
     const day = byDate.get(r.date);
     day.passed += r.passed;
     day.failed += r.failed;
     day.flaky += r.flaky;
-    day.entries.push({
-      brand: r.brand, geo: r.geo, runTime: r.runTime, specs: r.specs,
+  }
+  for (const r of allRuns) {
+    byDate.get(r.date).entries.push({
+      brand: r.brand, geo: r.geo, run: r.run || null, runTime: r.runTime, specs: r.specs,
       passed: r.passed, failed: r.failed, flaky: r.flaky, reportUrl: r.reportUrl,
+      ...(r.reportNotKept ? { reportNotKept: true } : {}),
     });
   }
-  const days = [...byDate.values()].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 30);
+  const days =[...byDate.values()].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 30);
 
-  const brands = buildBrandSummary(currentRuns, currentTests);
+  const brands = buildBrandSummary(currentResults, currentEffectiveTests);
 
   const generatedAt = new Date().toISOString();
   const data = { generatedAt, targetDate: TARGET_DATE, stats, days, tests: currentTests.slice(0, 500), brands };
@@ -525,8 +655,8 @@ async function main() {
   // already in OneDrive is lost.
   fs.writeFileSync(path.join(outDir, 'history.json'), JSON.stringify({ generatedAt, runs: allRuns, tests: allTests }));
 
-  console.log(`Wrote ${path.join(outDir, 'data.json')} (brands scoped to each one's latest run; history covers up to 30 days)`);
-  console.log(`  ${currentRuns.length} current run(s) across ${brands.length} brand(s); ${days.length} day(s) of history.`);
+  console.log(`Wrote ${path.join(outDir, 'data.json')} (brands scoped to each one's latest day; history covers up to 30 days)`);
+  console.log(`  ${allRuns.length} run(s) in history; ${currentResults.length} current country result(s) across ${brands.length} brand(s); ${days.length} day(s).`);
   console.log(`  Brands: ${brands.map(b => `${b.brand} (${b.lastRunDate})`).join(', ')}`);
 }
 

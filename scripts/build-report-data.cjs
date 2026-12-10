@@ -24,6 +24,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { isRunId, runIdFromStart } = require('../helpers/run-id.cjs');
 
 const ERROR_CAP = 1500;
 const GIF_MAX_BYTES = 3.5 * 1024 * 1024;
@@ -142,6 +143,10 @@ function buildRun(resultsPath, args) {
   for (const k of ['brand', 'geo', 'date', 'run']) if (!meta[k]) fail(`Could not tell the ${k} from the path; pass --${k}`);
 
   const results = JSON.parse(fs.readFileSync(resultsPath, 'utf8'));
+  // A run from before the run-HH-MM-SS folders existed sits in a plain
+  // test-results/ folder, so the path gives no run name. Every report still
+  // gets one, worked out from the run's start time (helpers/run-id.cjs).
+  if (!isRunId(meta.run) && results.stats?.startTime) meta.run = runIdFromStart(results.stats.startTime) || meta.run;
   fs.mkdirSync(outDir, { recursive: true });
 
   const ffmpeg = args['no-gif'] ? null : findFfmpeg();
@@ -248,10 +253,12 @@ function combine(outPath, inputs) {
   const brands = [...new Set(reports.map(r => r.brand))];
   const dates = [...new Set(reports.map(r => r.date))];
   if (brands.length > 1 || dates.length > 1) fail(`Combine one brand and date at a time (got ${brands.join(',')} / ${dates.join(',')})`);
-  // Files are named per GEO folder, so prefix each check's media with its GEO folder.
+  // Files are named per run folder, so prefix each check's media with the path
+  // from the day folder to that run's folder: "ES" for a run stored the old
+  // way, "ES/18-44-07" for a run in its own folder.
   const specs = new Map();
   inputs.forEach((p, i) => {
-    const folder = path.basename(path.dirname(p));
+    const folder = normSlashes(path.relative(path.dirname(outPath), path.dirname(p)));
     const prefix = m => (m ? `${folder}/${m}` : m);
     for (const s of reports[i].specs) {
       if (!specs.has(s.file)) specs.set(s.file, []);

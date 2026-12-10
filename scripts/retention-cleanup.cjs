@@ -1,7 +1,8 @@
 // Retention clean-up for the shared OneDrive results folder (PLAN.md,
 // "Retention, agreed", 2026-12-04).
 //
-// Layout: Data/<BRAND>/<date>/<GEO>/  (one run per brand + date + country).
+// Layout: Data/<BRAND>/<date>/<GEO>/<HH-MM-SS>/  (one folder per run, since
+// 2026-12-10), and runs uploaded before that straight in Data/<BRAND>/<date>/<GEO>/.
 //
 // A run keeps its screenshots, GIFs, WebPs and recordings while ANY of these is true:
 //   - it is one of the newest 3 runs for its brand + country, whatever its age;
@@ -26,6 +27,7 @@ const os = require('os');
 const path = require('path');
 
 const { readPin } = require('../helpers/run-pin.cjs');
+const { RUN_FOLDER_RE, runDirsIn, runIdOfReport } = require('../helpers/run-id.cjs');
 
 const PIN_FILE = 'keep.txt';
 const MEDIA_EXT = new Set(['.png', '.gif', '.webp', '.webm', '.jpg', '.jpeg']);
@@ -34,10 +36,11 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 const dirsIn = dir => fs.readdirSync(dir, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name);
 
-function mediaFiles(dir) {
+function mediaFiles(dir, { skipRunFolders = false } = {}) {
   const out = [];
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);
+    if (e.isDirectory() && skipRunFolders && RUN_FOLDER_RE.test(e.name)) continue;
     if (e.isDirectory()) out.push(...mediaFiles(p));
     else if (e.isFile() && MEDIA_EXT.has(path.extname(e.name).toLowerCase())) out.push({ path: p, bytes: fs.statSync(p).size });
   }
@@ -51,7 +54,7 @@ function ageInDays(date, today) {
 
 /**
  * Works out what the clean-up would do. Reads only, deletes nothing.
- * @returns {{ runs: Array<{brand:string,date:string,geo:string,dir:string,age:number,keepReasons:string[],media:{path:string,bytes:number}[]}>, ignored: string[] }}
+ * @returns {{ runs: Array<{brand:string,date:string,geo:string,run:string|null,startedAt:string,dir:string,age:number,keepReasons:string[],media:{path:string,bytes:number}[]}>, ignored: string[] }}
  */
 function planRetention(dataDir, { today, keepLast = 3, keepDays = 90 } = {}) {
   if (!today || !DATE_RE.test(today)) throw new Error(`"today" must be a YYYY-MM-DD date, got: ${today}`);
@@ -64,8 +67,21 @@ function planRetention(dataDir, { today, keepLast = 3, keepDays = 90 } = {}) {
       if (!DATE_RE.test(date)) { ignored.push(`${brand}/${date}`); continue; }
       for (const geo of dirsIn(path.join(brandDir, date))) {
         if (geo.startsWith('_') || geo.startsWith('.')) { ignored.push(`${brand}/${date}/${geo}`); continue; }
-        const dir = path.join(brandDir, date, geo);
-        runs.push({ brand, date, geo, dir, age: ageInDays(date, today), keepReasons: [], media: [] });
+        const geoDir = path.join(brandDir, date, geo);
+        // One run per run folder (since 2026-12-10), plus the run stored the old
+        // way straight in the country folder. A country folder with neither is
+        // looked at as one run, as before.
+        const found = runDirsIn(geoDir);
+        const list = found.length ? found : [{ dir: geoDir, folder: null }];
+        for (const r of list) {
+          // When it started, to order runs of the same day: the folder name, or
+          // for an old-way run the run name in its report.
+          let startedAt = r.folder || '';
+          if (!r.folder) {
+            try { startedAt = String(runIdOfReport(JSON.parse(fs.readFileSync(path.join(r.dir, 'report.json'), 'utf8'))) || '').replace(/^run-/, ''); } catch { startedAt = ''; }
+          }
+          runs.push({ brand, date, geo, run: r.folder, startedAt, dir: r.dir, age: ageInDays(date, today), keepReasons: [], media: [] });
+        }
       }
     }
   }
@@ -77,8 +93,9 @@ function planRetention(dataDir, { today, keepLast = 3, keepDays = 90 } = {}) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(r);
   }
+  const newestFirst = (a, b) => b.date.localeCompare(a.date) || b.startedAt.localeCompare(a.startedAt);
   for (const list of groups.values()) {
-    list.sort((a, b) => b.date.localeCompare(a.date));
+    list.sort(newestFirst);
     list.slice(0, keepLast).forEach((r, i) => r.keepReasons.push(`newest ${i + 1} of ${list.length} for ${r.brand} ${r.geo}`));
   }
   for (const r of runs) {
@@ -88,9 +105,10 @@ function planRetention(dataDir, { today, keepLast = 3, keepDays = 90 } = {}) {
       const label = pin.label;
       r.keepReasons.push(`pinned${label ? `: ${label}` : ''}`);
     }
-    if (r.keepReasons.length === 0) r.media = mediaFiles(r.dir);
+    // The old-way run's media sits beside the newer runs' folders: those are not its own.
+    if (r.keepReasons.length === 0) r.media = mediaFiles(r.dir, { skipRunFolders: r.run === null });
   }
-  runs.sort((a, b) => a.brand.localeCompare(b.brand) || a.geo.localeCompare(b.geo) || b.date.localeCompare(a.date));
+  runs.sort((a, b) => a.brand.localeCompare(b.brand) || a.geo.localeCompare(b.geo) || newestFirst(a, b));
   return { runs, ignored };
 }
 
@@ -156,7 +174,7 @@ function main(argv) {
   console.log(`Rule: keep the newest ${keepLast} runs per brand + country, anything ${keepDays} days old or newer (today ${today}), and anything with a ${PIN_FILE} pin.`);
   console.log('');
   for (const r of plan.runs) {
-    const name = `${r.brand} ${r.geo} ${r.date}`.padEnd(24);
+    const name = `${r.brand} ${r.geo} ${r.date}${r.run ? ` ${r.run}` : ''}`.padEnd(33);
     if (r.keepReasons.length) console.log(`  keep    ${name} ${r.keepReasons.join('; ')}`);
     else if (r.media.length === 0) console.log(`  done    ${name} no media left (report.json only)`);
     else console.log(`  ${apply ? 'remove' : 'would remove'}  ${name} ${r.media.length} media files, ${mb(r.media.reduce((m, f) => m + f.bytes, 0))} (report.json stays)`);
