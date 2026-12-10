@@ -11,6 +11,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased] - 2026-12-10
 
+### Added
+
+- **One agreed reference for the results files, in PLAN.md.** After a day of back-and-forth with the results page (Cowork), the rules are now written down in one section: what the results files promise, what the page relies on, and who may change what. In short: only the upload writes to the shared folder, and every computer must be up to date before it uploads. The page now checks on every load that each result adds up, and flags anything that doesn't instead of quietly correcting it.
+
 ### Fixed
 
 - **The banner check now visits each brand's real game pages, not Slingo's.** Every brand used to be checked on Slingo's page addresses (/slots/, /casino/, /bingo/ and so on), which many brands don't have. Each brand now has its own list of real game category pages, kept in one place:
