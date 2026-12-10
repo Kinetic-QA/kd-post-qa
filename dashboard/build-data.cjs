@@ -530,13 +530,16 @@ function latestResultPerCheck(runs, tests) {
     }
     // The desktop and mobile copies of a check share its name (one per sheet,
     // desktop first), so the nth row of that name in a run is the nth copy.
+    // When every row of the day has a device, the two copies are told apart by
+    // it; otherwise by order for all of them (desktop first). Never a mix: a
+    // "|desktop" key and a "|0" key would read as two checks, and a re-run would
+    // stop replacing the run before it (Cowork, PLAN.md 2026-12-10).
+    const byDevice = dayRuns.every(r => testsByRun.get(runKey(r)).every(t => t.device));
     const byCheck = new Map();
     for (const r of dayRuns) {
       const seen = new Map();
       for (const t of testsByRun.get(runKey(r))) {
-        // With a device the two copies are told apart by it; older rows have
-        // none, so their order decides (desktop first).
-        const name = `${t.spec}|${plainTestName(t.testName)}${t.device ? `|${t.device}` : ''}`;
+        const name = `${t.spec}|${plainTestName(t.testName)}${byDevice ? `|${t.device}` : ''}`;
         const n = seen.get(name) || 0;
         seen.set(name, n + 1);
         byCheck.set(`${name}|${n}`, t);
