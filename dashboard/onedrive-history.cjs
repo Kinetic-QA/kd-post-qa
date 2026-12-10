@@ -130,14 +130,18 @@ function repairBase(base, dataDir) {
   const namedDays = new Map();   // dayKey -> run id, for test rows of entries that just get the id
   for (const r of base.runs) {
     if (r.run || !r.reportUrl) { runs.push(r); continue; }
+    // An entry from the Netlify days points at "/reports/.../index.html"; its
+    // country may still have a report.json in OneDrive the old way, which is
+    // checked the same way (I36 UK and COM, 2026-09-03: small re-runs).
+    const reportUrl = String(r.reportUrl).startsWith('/') ? `${r.brand}/${r.date}/${r.geo}/report.json` : r.reportUrl;
     let report = null;
-    try { report = readJson(path.join(dataDir, ...String(r.reportUrl).split('/'))); } catch { report = null; }
-    const { entry, tests } = report ? summarizeReport(report, { brand: r.brand, date: r.date, geo: r.geo, reportUrl: r.reportUrl }) : {};
+    try { report = readJson(path.join(dataDir, ...reportUrl.split('/'))); } catch { report = null; }
+    const { entry, tests } = report ? summarizeReport(report, { brand: r.brand, date: r.date, geo: r.geo, reportUrl }) : {};
     // An id worked out from the start time must land on the run's own day.
     const usable = entry?.run && (isRunId(report.run) || localDateOf(report.generatedAt) === r.date);
     if (!usable) { runs.push(r); continue; }
     if (entry.total === r.total && entry.failed === r.failed) {
-      runs.push({ ...r, run: entry.run, runTime: entry.runTime });
+      runs.push({ ...r, run: entry.run, runTime: entry.runTime, reportUrl });
       namedDays.set(dayKey(r), entry.run);
     } else {
       runs.push({ ...r, run: null, reportUrl: null, reportNotKept: true }, entry);
