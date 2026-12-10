@@ -645,7 +645,10 @@ async function main() {
   const brands = buildBrandSummary(currentResults, currentEffectiveTests);
 
   const generatedAt = new Date().toISOString();
-  const data = { generatedAt, targetDate: TARGET_DATE, stats, days, tests: currentTests.slice(0, 500), brands };
+  // Every test row of each brand's latest day, every run. These rows used to
+  // be cut at 500, which left runs looking incomplete once a day could hold
+  // several runs (726 rows on 2026-12-10). Each row is ~200 bytes.
+  const data = { generatedAt, targetDate: TARGET_DATE, stats, days, tests: currentTests, brands };
 
   const outDir = path.join(__dirname, 'public');
   fs.mkdirSync(outDir, { recursive: true });
