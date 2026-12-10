@@ -12,13 +12,26 @@ const fs = require('fs');
 const path = require('path');
 const { portForKey } = require('./report-port.cjs');
 
+// Whether a run's results.json holds at least one test. A run stopped right
+// after it started (LP ES 2026-12-10 14:45:13: 0 tests, 31 seconds) writes a
+// results.json too; it is not a run anyone needs, and uploading it would put an
+// empty run in OneDrive, or even make it the country's newest run of the day.
+function hasTests(resultsPath) {
+  try {
+    const s = JSON.parse(fs.readFileSync(resultsPath, 'utf8')).stats || {};
+    return (s.expected || 0) + (s.unexpected || 0) + (s.flaky || 0) + (s.skipped || 0) > 0;
+  } catch {
+    return false;
+  }
+}
+
 // Every run-<HH-MM-SS> folder of a brand + country + day that finished with
-// results, oldest first.
+// results and at least one test, oldest first.
 function finishedRuns(reportsRoot, brand, geo, date) {
   const dayDir = path.join(reportsRoot, brand, geo, date);
   if (!fs.existsSync(dayDir)) return [];
   return fs.readdirSync(dayDir, { withFileTypes: true })
-    .filter(e => e.isDirectory() && /^run-/.test(e.name) && fs.existsSync(path.join(dayDir, e.name, 'test-results', 'results.json')))
+    .filter(e => e.isDirectory() && /^run-/.test(e.name) && hasTests(path.join(dayDir, e.name, 'test-results', 'results.json')))
     .map(e => e.name)
     .sort();
 }
@@ -43,4 +56,4 @@ function findRunFolder(reportsRoot, brand, geo, date, pinnedReportFolder) {
   return path.join(dayDir, newest);
 }
 
-module.exports = { findRunFolder, finishedRuns };
+module.exports = { findRunFolder, finishedRuns, hasTests };
