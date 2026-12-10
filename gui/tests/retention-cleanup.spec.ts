@@ -52,6 +52,29 @@ test.describe('retention clean-up', () => {
     expect(find(runs, 'SC', 'UK', '2026-01-01').keepReasons).toEqual([]);
   });
 
+  test('each run folder is its own run; the old-way run keeps only its own media', () => {
+    // 2026-03-01: an old-way run (report.json straight in UK/, started 10:00)
+    // plus a later run in its own folder (UK/11-00-00). Then two older days.
+    const flat = makeRun(root, 'SC', '2026-03-01', 'UK', { 'report.json': '{"run":"run-10-00-00"}' });
+    makeRun(root, 'SC', '2026-03-01', path.join('UK', '11-00-00'), { 'report.json': '{"run":"run-11-00-00"}' });
+    makeRun(root, 'SC', '2026-02-01', 'UK');
+    makeRun(root, 'SC', '2026-01-01', 'UK');
+    const { runs } = planRetention(root, { today: '2026-12-08' }) as { runs: (Run & { run: string | null })[] };
+    const uk = runs.filter(r => r.geo === 'UK');
+    expect(uk).toHaveLength(4);
+    const ownFolder = uk.find(r => r.run === '11-00-00')!;
+    const oldWay = uk.find(r => r.date === '2026-03-01' && r.run === null)!;
+    expect(ownFolder.keepReasons[0]).toContain('newest 1 of 4');
+    expect(oldWay.keepReasons[0]).toContain('newest 2 of 4');
+    // Two runs on one day use two of the three places: the oldest day is swept.
+    expect(find(runs, 'SC', 'UK', '2026-01-01').keepReasons).toEqual([]);
+    // Not part of the sweep, but its media list must never reach into 11-00-00.
+    const flatMedia = planRetention(root, { today: '2026-12-08', keepLast: 1 }).runs
+      .find((r: Run & { run: string | null }) => r.date === '2026-03-01' && r.run === null).media as { path: string }[];
+    expect(flatMedia.length).toBe(5);
+    expect(flatMedia.every(m => path.dirname(m.path).startsWith(flat) && !m.path.includes('11-00-00'))).toBe(true);
+  });
+
   test('keeps anything 90 days old or newer; 91 days is swept', () => {
     for (const d of ['2026-12-01', '2026-11-30', '2026-11-29', '2026-09-09', '2026-09-08']) makeRun(root, 'MC', d, 'ES');
     const { runs } = planRetention(root, { today: '2026-12-08' });

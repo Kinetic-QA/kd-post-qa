@@ -18,10 +18,12 @@ tell Claude "Done Today's test," it:
 1. Looks at what actually got tested today (by checking the report folders
    the test run itself created — nothing needs to be typed or selected).
 2. Refreshes the overall results file (`data.json`) so it reflects today's numbers.
-3. For every brand tested today, puts each country's results into the shared
-   OneDrive folder: a small `report.json`, every screenshot, every recording,
-   and a GIF of each recording (the page can show GIFs; OneDrive won't play
-   videos inside the page).
+3. For every brand tested today, puts each run's results into the shared
+   OneDrive folder, in a folder of its own: a small `report.json`, every
+   screenshot, every recording, and a GIF of each recording (the page can show
+   GIFs; OneDrive won't play videos inside the page). Every finished run of the
+   day that OneDrive doesn't have yet goes, so a re-run never replaces the
+   first run (since 2026-12-10). It then rebuilds `data.json`, one entry per run.
    It also copies that run's Excel workbook to its own folder,
    `Excel Reports/<date>/`, next to `Data`.
 4. Clears the bulky "trace" recordings of tests that passed or were skipped
@@ -33,7 +35,8 @@ tell Claude "Done Today's test," it:
 
 If nothing was actually tested today (or the report hasn't finished writing
 yet), it tells you that instead of silently doing nothing. The GUI's
-**Upload to OneDrive** button does the same thing for the one run you reviewed.
+**Upload to OneDrive** button does the same thing: it always sends the run you
+reviewed, plus any other finished run of that day not in OneDrive yet.
 
 ## How it works (technical)
 
@@ -44,8 +47,8 @@ flowchart TD
     C -->|"No folder dated today\nfor any brand"| D["Report: nothing to upload\n(check the date / rerun)"]
     C -->|"One or more brands found"| E["node dashboard/build-data.cjs\n(rebuild dashboard/public/data.json)"]
     E --> F["For each brand: helpers/onedrive-upload.cjs\nbuild every GEO's files in a temp folder"]
-    F --> G["Empty each GEO folder in OneDrive\n(keeping keep.txt) and copy the new files in"]
-    G --> H["Write the combined day report\nand Data/data.json"]
+    F --> G["Copy each new run into its own run folder\n(GEO/HH-MM-SS, keeping keep.txt)"]
+    G --> H["Rebuild data.json (one entry per run),\nwrite the combined day report and Data/data.json"]
     H --> I["scripts/prune-passed-traces.cjs\nclear passed/skipped traces locally"]
     I --> J["Claude reports back:\nbrands uploaded + space freed"]
 ```
@@ -60,17 +63,20 @@ flowchart TD
   data.json                         <- the overall results, same path every time
   history.json                      <- every run so far; the next upload builds on it
   <BRAND>/<date>/
-      report.json                   <- every country of that day in one file
+      report.json                   <- every country of that day in one file (newest run of each)
       <GEO>/
-          report.json               <- every check: status, steps, timing, first error
-          shot-*.png                <- every screenshot
-          *.webm                    <- every recording (full quality)
-          *.gif                     <- the same recordings as GIFs (kept under 3.5 MB)
-          keep.txt                  <- optional: pins a release baseline (first line = label), never removed
+          <HH-MM-SS>/               <- one folder per run, named after when it started
+              report.json           <- every check: status, steps, timing, first error, run name
+              shot-*.png            <- every screenshot
+              *.webm                <- every recording (full quality)
+              *.gif                 <- the same recordings as GIFs (kept under 3.5 MB)
+              keep.txt              <- optional: pins a release baseline (first line = label), never removed
+          report.json, shot-*.png…  <- a run uploaded before 2026-12-10 sits straight in <GEO>/ (not moved)
 ```
 
-Re-uploading the same brand, date and country replaces that country's folder
-(old files are cleared first so nothing is left behind under old names).
+Re-uploading the same run replaces that run's folder (old files are cleared
+first so nothing is left behind under old names). Other runs' folders are never
+touched.
 
 ### The pieces involved
 
@@ -131,7 +137,8 @@ The upload never deletes old runs from OneDrive. A separate clean-up does,
 following the agreed rule (PLAN.md, "Retention, agreed"). A run keeps its
 screenshots, GIFs, WebPs and recordings while **any** of these is true:
 
-- it is one of the newest 3 runs for that brand + country, however old;
+- it is one of the newest 3 runs for that brand + country, however old (each
+  run counts, so a day with a re-run uses two of the three places);
 - it is 90 days old or newer;
 - its folder holds a `keep.txt` file (a pinned release baseline; the file's
   first line is its label, e.g. `GC 2.1 release baseline`).
@@ -139,7 +146,7 @@ screenshots, GIFs, WebPs and recordings while **any** of these is true:
 Otherwise only its pictures and videos are deleted. `report.json`,
 `data.json`, the pin file and any other file are never touched, so every past run
 can still be read on the page. Folders that are not `Data/<BRAND>/<date>/<GEO>/`
-(like the old `_combined-...` folder) are left alone.
+or a run folder inside it (like the old `_combined-...` folder) are left alone.
 
 The same clean-up is on the GUI Dashboard: **OneDrive Storage** → "Check
 OneDrive storage" lists the runs, "Safe to delete" removes their media after

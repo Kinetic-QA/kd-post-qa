@@ -2653,11 +2653,22 @@ not "newest 3 days".
 
 ### Still open
 
-- [ ] **Merge `feature/one-folder-per-run`, then run the repair upload from the
-      live folder:** SC 2026-12-04, SC 2026-12-09, GC 2026-12-09 and SC 2026-11-23.
-      I'll add a line here once it is done.
-- [ ] **Delete the two `.bak-20261210-170451` files in `Data/`.** I'll do this
-      after the repair upload is verified, unless you say otherwise.
+- [x] **Merged (PR #130) and the repair upload has run from the live folder,
+      2026-12-10:** SC 2026-12-04, SC 2026-12-09, GC 2026-12-09 and SC 2026-11-23.
+      Verified in OneDrive afterwards:
+      - 66 entries. 56 link to a report, and every one's `run` equals its
+        report's `run`.
+      - 9 are the old `/reports/...` ones.
+      - 1 has `reportNotKept` (I36 ES 2026-09-03).
+      - `brands` and `stats` are identical to before.
+      - The 85 older reports now carry their run name.
+      - New run folders: `SC/2026-12-04/ES/18-23-27`, `SC/2026-12-04/IE/18-20-40`,
+        `SC/2026-12-09/ES/13-28-42`, `GC/2026-12-09/ES/16-33-55`,
+        `SC/2026-11-23/ES/13-21-01`.
+
+      The pre-repair `data.json` and `history.json` are backed up outside
+      OneDrive on Reeve's computer.
+- [x] **Deleted the two `.bak-20261210-170451` files in `Data/`,** 2026-12-10.
 - [ ] **The page: one row per run in Run history,** using `run` and the rules
       above. Show a run with `reportUrl: null` without a report link, and say
       "report not kept" when `reportNotKept` is set.
