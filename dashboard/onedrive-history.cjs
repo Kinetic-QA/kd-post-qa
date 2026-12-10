@@ -71,8 +71,9 @@ async function loadOneDriveBase() {
 // A stored report.json in the same shape as a data.json entry and its test
 // rows: one row per check (a retried check counts once, with its last result),
 // named the way the Excel workbooks name them ("FF-01: Feedback Form ...", with
-// " (passed after retry)" / " (failed even after retry)"). A flaky check also
-// counts as passed, as the workbooks count it.
+// " (passed after retry)" / " (failed even after retry)"). A flaky check is
+// counted as flaky only, never also as passed (same rule as build-data.cjs's
+// oneCountingRule). A check's device comes from its project: "ES-mobile" is mobile.
 function summarizeReport(report, { brand, date, geo, reportUrl }) {
   const run = runIdOfReport(report);
   const humanize = file => String(file).split('/').pop().replace(/\.spec\.ts$/, '').replace(/-/g, ' ');
@@ -80,7 +81,7 @@ function summarizeReport(report, { brand, date, geo, reportUrl }) {
   for (const s of report.specs || []) {
     for (const t of s.tests || []) {
       const k = `${s.file}|${t.geo}|${t.id}|${t.name}`;
-      if (!checks.has(k)) checks.set(k, { spec: humanize(s.file), id: t.id, name: t.name, attempts: [] });
+      if (!checks.has(k)) checks.set(k, { spec: humanize(s.file), id: t.id, name: t.name, device: /-mobile$/.test(String(t.geo)) ? 'mobile' : 'desktop', attempts: [] });
       checks.get(k).attempts.push(t);
     }
   }
@@ -95,8 +96,8 @@ function summarizeReport(report, { brand, date, geo, reportUrl }) {
     if (status === 'passed' && retried) { status = 'flaky'; suffix = ' (passed after retry)'; }
     else if (status === 'failed' && retried) suffix = ' (failed even after retry)';
     counts.total++;
-    if (status === 'flaky') { counts.flaky++; counts.passed++; } else counts[status]++;
-    tests.push({ date, brand, geo, spec: c.spec, testName: `${c.id ? `${c.id}: ` : ''}${c.name}${suffix}`, status, reportUrl, run });
+    counts[status]++;
+    tests.push({ date, brand, geo, spec: c.spec, testName: `${c.id ? `${c.id}: ` : ''}${c.name}${suffix}`, status, device: c.device, reportUrl, run });
   }
   const entry = {
     brand, geo, date, run, runTime: runTimeOf(date, run),

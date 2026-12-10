@@ -24,6 +24,7 @@ const ExcelJS = require('exceljs');
 const { loadOneDriveBase, mergeWithOneDrive, repairBase, runKey, dayKey } = require('./onedrive-history.cjs');
 const { runIdOfFolder, runIdOfReport, runFolderOf, runTimeOf, reportUrlFor } = require('../helpers/run-id.cjs');
 const { portForKey } = require('../helpers/report-port.cjs');
+const { finishedRuns } = require('../helpers/run-folders.cjs');
 
 // QA_DATA_ROOT: read another folder's Test Reports/ + combined-reports/ (staging
 // uses it to check a snapshot against the live folder's real runs). The snapshot is
@@ -59,14 +60,26 @@ function parseXlsxRunInfo(filePath, fileName) {
   return { runTime: fs.statSync(filePath).mtime.toISOString(), port: null };
 }
 
-// The run-HH-MM-SS folders of one brand + country + day on this computer.
+// Each workbook country sheet is one device: "ES" desktop, "ES-mobile" mobile.
+const deviceOfSheet = name => (/-mobile$/.test(name) ? 'mobile' : 'desktop');
+
+// One counting rule for every entry (2026-12-10): `passed` never includes a
+// flaky check, so total = passed + failed + skipped + flaky, the same as the
+// test rows (status "passed" or "flaky", never both). Workbooks written since
+// about October count a flaky check inside "Passed" as well; older ones did
+// not, so data.json held both. An entry whose passed + failed + skipped already
+// equals its total counted the flaky ones twice: they are taken out of passed.
+// Running this again changes nothing.
+function oneCountingRule(r) {
+  if (!r.flaky || typeof r.total !== 'number') return r;
+  return r.passed + r.failed + (r.skipped || 0) === r.total ? { ...r, passed: r.passed - r.flaky } : r;
+}
+
+// The finished run-HH-MM-SS folders (with at least one test) of one brand +
+// country + day on this computer. A run stopped right after it started is left
+// out, so it can never be taken for the session's real run.
 function localRunIds(brand, geo, date) {
-  const dayDir = path.join(ROOT, 'Test Reports', brand, geo, date);
-  if (!fs.existsSync(dayDir)) return [];
-  return fs.readdirSync(dayDir, { withFileTypes: true })
-    .filter(e => e.isDirectory() && /^run-\d{2}-\d{2}-\d{2}$/.test(e.name))
-    .map(e => e.name)
-    .sort();
+  return finishedRuns(path.join(ROOT, 'Test Reports'), brand, geo, date).filter(r => /^run-\d{2}-\d{2}-\d{2}$/.test(r));
 }
 
 // Which run folder a combined workbook's country sheet came from. A GUI
@@ -181,6 +194,7 @@ async function scanRunReports() {
                   spec: row.spec,
                   testName: row.testName,
                   status: row.status,
+                  device: deviceOfSheet(sheet.name),
                   reportUrl: at.reportUrl,
                   run: at.run,
                   runTime: at.runTime,
@@ -296,7 +310,7 @@ async function scanCombinedReports() {
         for (const row of extractTestRows(sheet)) {
           agg.specs.add(row.spec);
           const a = at(geo);
-          tests.push({ date, brand, geo, spec: row.spec, testName: row.testName, status: row.status, reportUrl: a.reportUrl, run: a.run, runTime: a.runTime, src: file });
+          tests.push({ date, brand, geo, spec: row.spec, testName: row.testName, status: row.status, device: deviceOfSheet(sheet.name), reportUrl: a.reportUrl, run: a.run, runTime: a.runTime, src: file });
         }
       });
 
@@ -395,8 +409,10 @@ function buildBrandSummary(runs, tests = []) {
       geoCount: b.geos.size,
       geos: [...b.geos].sort((a, b2) => a.localeCompare(b2)),
       lastRunDate: b.lastRunDate,
-      passRatePct: (b.passed + b.failed) > 0
-        ? Math.round(((b.passed + b.skipped) / b.total) * 1000) / 10
+      // A flaky check passed in the end, so it counts towards the pass rate
+      // (`passed` itself no longer includes it, see oneCountingRule).
+      passRatePct: (b.passed + b.flaky + b.failed) > 0
+        ? Math.round(((b.passed + b.flaky + b.skipped) / b.total) * 1000) / 10
         : 0,
       // Plain status for a non-technical reader, so nobody has to compare
       // Passed/Failed/Flaky columns themselves to know if a brand is OK:
@@ -518,7 +534,9 @@ function latestResultPerCheck(runs, tests) {
     for (const r of dayRuns) {
       const seen = new Map();
       for (const t of testsByRun.get(runKey(r))) {
-        const name = `${t.spec}|${plainTestName(t.testName)}`;
+        // With a device the two copies are told apart by it; older rows have
+        // none, so their order decides (desktop first).
+        const name = `${t.spec}|${plainTestName(t.testName)}${t.device ? `|${t.device}` : ''}`;
         const n = seen.get(name) || 0;
         seen.set(name, n + 1);
         byCheck.set(`${name}|${n}`, t);
@@ -529,7 +547,7 @@ function latestResultPerCheck(runs, tests) {
     const flaky = count('flaky');
     results.push({
       ...base,
-      total: rows.length, passed: count('passed') + flaky, failed: count('failed'), skipped: count('skipped'), flaky,
+      total: rows.length, passed: count('passed'), failed: count('failed'), skipped: count('skipped'), flaky,
       specs: [...new Set(rows.map(t => t.spec))].sort((a, b) => a.localeCompare(b)),
     });
     effectiveTests.push(...rows);
@@ -587,7 +605,7 @@ async function main() {
     merged = mergeWithOneDrive(repaired, { runs: scannedRuns, tests: scannedTests });
     console.log(`Merged with OneDrive (${loaded.source}): ${loaded.runs.length} run(s) in OneDrive + ${scannedRuns.length} on this machine -> ${merged.runs.length}.`);
   }
-  merged = pointAtStoredReports(merged.runs, merged.tests, dataDir);
+  merged = pointAtStoredReports(merged.runs.map(oneCountingRule), merged.tests, dataDir);
   const byNewest = (a, b) => b.date.localeCompare(a.date) || String(b.runTime || '').localeCompare(String(a.runTime || ''));
   const allRuns = merged.runs.filter(inScope).sort(byNewest);
   const runTimeOfRun = new Map(allRuns.map(r => [runKey(r), r.runTime]));
@@ -621,7 +639,8 @@ async function main() {
   // against health.
   const totalExecuted = stats.totalPassed + stats.totalFailed + stats.totalFlaky;
   stats.totalTests = totalExecuted;
-  stats.passRatePct = totalExecuted > 0 ? Math.round((stats.totalPassed / totalExecuted) * 1000) / 10 : null;
+  // A flaky check passed in the end, as in each brand's pass rate.
+  stats.passRatePct = totalExecuted > 0 ? Math.round(((stats.totalPassed + stats.totalFlaky) / totalExecuted) * 1000) / 10 : null;
 
   // Run history: one entry per run. A day's totals count each check once
   // (latest result per check), so a re-run does not count twice.
@@ -636,7 +655,7 @@ async function main() {
   for (const r of allRuns) {
     byDate.get(r.date).entries.push({
       brand: r.brand, geo: r.geo, run: r.run || null, runTime: r.runTime, specs: r.specs,
-      passed: r.passed, failed: r.failed, flaky: r.flaky, reportUrl: r.reportUrl,
+      total: r.total, passed: r.passed, failed: r.failed, skipped: r.skipped || 0, flaky: r.flaky, reportUrl: r.reportUrl,
       ...(r.reportNotKept ? { reportNotKept: true } : {}),
     });
   }
