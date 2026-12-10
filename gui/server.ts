@@ -2035,13 +2035,39 @@ app.post('/triage-outcome', async (req, res) => {
 });
 
 // ── Review: AI verdict per failing/flaky check ───────────────────────────
+// Review has its own model, separate from Visual Check's MODEL: weighing the
+// run's evidence (is a "page not found" the site's fault or the test's?) is
+// a judgement call, so it runs on the current Sonnet at high effort, which
+// thinks before answering (thinking is on by default for this model). The
+// thinking is counted inside max_tokens, hence the generous fixed ceiling.
+// If the model declines for policy reasons, the API re-runs the request on
+// the previous Sonnet in the same call instead of returning nothing.
+const REVIEW_MODEL = 'claude-sonnet-5-5';
+
+async function askReviewModel(client: Anthropic, prompt: string): Promise<string> {
+  const reply = await client.beta.messages.create({
+    model: REVIEW_MODEL,
+    max_tokens: 16000,
+    output_config: { effort: 'high' },
+    betas: ['server-side-fallback-2026-06-01'],
+    fallbacks: [{ model: 'claude-sonnet-5' }],
+    messages: [{ role: 'user', content: prompt }],
+  });
+  if (reply.stop_reason === 'refusal') console.warn('[review-run] The review model declined this request.');
+  return reply.content
+    .filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === 'text')
+    .map(b => b.text)
+    .join('\n')
+    .trim();
+}
+
 // Shared by the main Review call and the one-off retry for any check whose
 // verdict came back missing, so both ask for exactly the same thing.
 const REVIEW_VERDICT_GUIDE = `For EACH of the following failing/flaky checks, decide whether it's more likely a REAL SITE ISSUE (a real problem with the actual website — broken content, missing page, wrong behavior, translation bug, etc.) or a SCRIPT ISSUE (a problem with the test code itself — wrong selector, timing/race condition, environment/VPN flakiness, outdated assumption about the page). Base this on the actual error message and source location given, not just the test name. Use "unclear" only when the error message genuinely gives no useful signal either way — it is not a safe default. An unknown environment is NOT a reason to leave a check out or to answer "unclear": give your best read and say what would settle it.
 
 FIRST look at "Page the test saw when it failed". If that page is not the page the test meant to check — a login or sign-in wall, a bot or security check, an access-denied or "blocked" page, an error or maintenance page — the real site was never tested, so it is neither a site issue nor a script issue: answer "blocked". Say what the page IS and who is stopping the test (for example "The site is behind a sign-in page, so the test could not get in"), and do NOT describe or list what is on that page (its headings, fields or buttons).
 
-Each check may also list "Evidence from the run": plain facts read from the test's recorded browser activity, its earlier results and a live re-check. Weigh them heavily, they matter more than the test's own wording, which is often vague. A page the test opened that the site answered with an error (HTTP 404 or 500), an address with an unfilled placeholder (such as ":gameSlug"), a check that passed in the previous run with no relevant test script file changed since, or a live re-check that still fails are each strong signs of a REAL SITE ISSUE. Evidence of no site errors, or a test script file for this very check that changed since the last pass, points toward a SCRIPT ISSUE. Quote the specifics (the page address, what the visitor sees) in your notes.
+Each check may also list "Evidence from the run": plain facts read from the test's recorded browser activity, its earlier results and a live re-check. Weigh them heavily, they matter more than the test's own wording, which is often vague. A page the test opened that the site answered with an error (HTTP 404 or 500), an address with an unfilled placeholder (such as ":gameSlug"), a check that passed in the previous run with no relevant test script file changed since, or a live re-check that still fails are each strong signs of a REAL SITE ISSUE. Evidence of no site errors, or a test script file for this very check that changed since the last pass, points toward a SCRIPT ISSUE. One exception overrides the "page not found" sign: when the evidence says the site's own home page does not link to the missing address, visitors never reach it, so the test is opening an address this brand does not use — that is a SCRIPT ISSUE, not a site issue; say which address and that the site's real pages live elsewhere. A "flaky" check (failed, then passed on its retry) whose only error is a page taking too long to load points to a slow moment or connection, not a broken site. Quote the specifics (the page address, what the visitor sees) in your notes.
 
 How to write your notes (they are read by QA teammates and managers, not developers): plain everyday English only. Describe what a person visiting the page would see wrong. NEVER write the words "true", "false" or "received", and never describe the test's own yes/no checks; say instead what the visitor would see (for example "Opening a game in a new tab shows a 'page not found' page"). NEVER mention selectors, CSS classes, element names, locators, timeouts, test code, frameworks or file names. Name the environment correctly from the "Environment" line of each check — say "the QA site" for a QA-site result and "the live site" for a live one, and never call a QA-site result live. If you are not sure it is a real site issue, say what would settle it in plain words.`;
 
@@ -2180,19 +2206,7 @@ Respond with ONLY a JSON object (no prose before or after it), in exactly this s
 }
 "verdicts" must have exactly one entry per failing/flaky check listed above, in the same order, matching "geo" and "title" exactly. Omit "verdicts" entirely (or leave it an empty array) only if there were none to classify.`;
 
-    const response = await client.messages.create({
-      model: MODEL,
-      // Room for a headline plus ~250 tokens per check; a fixed 1500 would cut
-      // the reply off (and drop every verdict) on a run with a dozen failures.
-      max_tokens: Math.min(4000, 600 + 250 * needsAttention.length),
-      messages: [{ role: 'user', content: prompt }],
-    });
-    const replyText = (r: Anthropic.Message) => r.content
-      .filter((b): b is Anthropic.TextBlock => b.type === 'text')
-      .map(b => b.text)
-      .join('\n')
-      .trim();
-    const raw = replyText(response);
+    const raw = await askReviewModel(client, prompt);
 
     // Not parseable at all: show the raw text as the headline rather than
     // failing the whole review; every check is then picked up by the retry below.
@@ -2245,19 +2259,15 @@ Respond with ONLY a JSON object (no prose before or after it), in exactly this s
     if (missing.length > 0) {
       console.warn(`[review-run] ${missing.length} of ${needsAttention.length} check(s) came back without a verdict — retrying once. Start of the first reply: ${raw.slice(0, 500)}`);
       try {
-        const retry = await client.messages.create({
-          model: MODEL,
-          max_tokens: Math.min(4000, 400 + 250 * missing.length),
-          messages: [{ role: 'user', content: `You are triaging failed QA checks for the brand "${brand}", run on ${dateStr}.
+        const retryText = await askReviewModel(client, `You are triaging failed QA checks for the brand "${brand}", run on ${dateStr}.
 
 ${REVIEW_VERDICT_GUIDE}
 
 ${describeChecks(brand, missing, facts)}
 
 Respond with ONLY a JSON object (no prose before or after it), in exactly this shape, with one entry per check above, in the same order, matching "geo" and "title" exactly:
-{ "verdicts": [ { "geo": "...", "title": "...", "classification": "likely_site_issue" | "likely_script_issue" | "blocked" | "unclear", "plainSummary": "ONE short plain-English sentence saying what is wrong on the page from a visitor's point of view. No technical terms.", "reasoning": "ONE short plain-English sentence (about 25 words at most) on why you think it is a site issue or a test problem" } ] }` }],
-        });
-        const retried = extractJsonObject(replyText(retry));
+{ "verdicts": [ { "geo": "...", "title": "...", "classification": "likely_site_issue" | "likely_script_issue" | "blocked" | "unclear", "plainSummary": "ONE short plain-English sentence saying what is wrong on the page from a visitor's point of view. No technical terms.", "reasoning": "ONE short plain-English sentence (about 25 words at most) on why you think it is a site issue or a test problem" } ] }`);
+        const retried = extractJsonObject(retryText);
         assign(missing, Array.isArray(retried?.verdicts) ? retried.verdicts : []);
       } catch (retryErr) {
         console.warn(`[review-run] Retry failed: ${(retryErr as Error).message}`);

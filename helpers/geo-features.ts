@@ -70,6 +70,7 @@ export interface GeoFeatureConfig {
   contactCtaLabels?: string[] | null; // optional — confirmed live on GC UK: /contact/ has no mailto link OR plain LOGIN link; instead it shows big clickable CTA cards ("Genting Casino Online", "Genting Casino Venues") that route to /contact/<slug>/. Set the exact visible label text for each card that should be tested. null/omitted means the brand doesn't use this card-based contact design.
   casinoPath?: string; // optional — baseURL-relative, no leading slash. Defaults to 'casino/' when omitted. Confirmed live: GC ES genuinely translates this slug to "juegos-casino/"
   slotsPath?: string; // optional — baseURL-relative, no leading slash. Defaults to 'slots/' when omitted (the classic Slingo-family taxonomy). Confirmed live: MC ES's footer has a real link with the exact text "Slots" (footer-navigation.spec.ts's Slots step isn't skipped) but it points to "online-slots/", not the hardcoded default — set this whenever a GEO's real Slots footer link uses a different slug.
+  bannerCategoryPages?: { label: string; path: string }[]; // optional — the game category pages the visual banner check (v-p1/visual-banner.spec.ts) visits, in place of its default Slingo-family list (slingo/, slots/, slots/jackpots/, casino/...). Set it for a brand/GEO whose own categories live at different addresses, otherwise the check opens pages that do not exist there. Confirmed 2026-12-10 on LP ES: every default category address answers "page not found" (404), and the not-found page still shows the hero banner, so those pages were being recorded as banner passes.
   slotsLinkText?: string; // optional — the footer/nav link's exact visible text for the Slots category. Defaults to 'Slots' when omitted. footer-navigation.spec.ts does an exact (anchored) text match, so a GEO whose real link reads "Online Slots" instead of "Slots" was silently recorded as "link not present for this GEO" even though it's right there — set this whenever a GEO's real label differs. Confirmed live: SNG ROW's footer/menu category is genuinely "Online Slots" (see its hasGameCategoryNav note).
   responsibleGamingPath?: string; // optional — baseURL-relative, no leading slash. Defaults to 'responsible-gaming/' when omitted. Confirmed live: GC ES genuinely translates this slug to "juego-mas-seguro/"
   helpPath?: string; // optional — baseURL-relative, no leading slash. Defaults to 'help/' when omitted. Confirmed live: GC ES genuinely translates this slug to "ayuda/"
@@ -1316,6 +1317,15 @@ export const GEO_FEATURES: Record<string, Record<string, GeoFeatureConfig>> = {
       socialMedia: { twitter: null, facebook: null, instagram: null }, // confirmed live: zero social media links found anywhere on the homepage
       hasSocialMedia: false, // confirmed live: no social icon strip at all, unlike LP UK
       searchTerm: 'Bingo', searchResultHrefSubstrings: ['/tragaperras/', '/ruleta-en-vivo/', '/juegos-casino/'], // confirmed live via real in-app search scoped to the GameSearchPopup container: "Bingo" returns real bingo-titled results under /juegos-casino/ (bingo-billions, caveman-bingo, mariachis-bingo, etc.)
+      bannerCategoryPages: [ // confirmed live 2026-12-10: each answers 200; the default Slingo-family addresses all 404 here
+        { label: 'Online Slots', path: 'tragaperras/' },
+        { label: 'Jackpots', path: 'tragaperras/bote/' },
+        { label: 'Megaways', path: 'tragaperras/megaways/' },
+        { label: 'Live Casino', path: 'ruleta-en-vivo/' },
+        { label: 'Casino Games', path: 'juegos-casino/' },
+        { label: 'Table Games', path: 'juegos-casino/mesa/' },
+        { label: 'Video Bingo', path: 'juegos-casino/video-bingo/' },
+      ],
       gameTileHrefSubstrings: ['/tragaperras/', '/ruleta-en-vivo/', '/juegos-casino/'], // confirmed live via homepage crawl — this brand's own ES-locale taxonomy (Spanish slugs, not LP UK's English online-slots/live-casino/casino-games)
       hasGameFilterCarousel: false, // confirmed live: 0 GamesSlider-style elements found on homepage, same as LP UK
       hasFeedbackForm: false, // confirmed live: after a failed login attempt, the widget's error state shows the real error text but NO "Report a problem"/"Reportar un problema" link at all — unlike LP UK, where it's present. Skips FF-01 entirely and login-widget/registration-widget's own "Report a Problem" steps. See hasContactPageFeedbackLink below — the contact page's OWN version of this link works fine, a genuine first-time divergence between the two.

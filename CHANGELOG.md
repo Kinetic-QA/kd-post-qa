@@ -9,6 +9,19 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [Unreleased] - 2026-12-10
+
+### Fixed
+
+- **The banner check on Lord Ping Spain now visits the real game pages.** It used Slingo's page addresses (/slots/, /casino/, /bingo/ and so on) for every brand. Lord Ping Spain doesn't have those pages: they show "page not found". That page still shows the main banner, so 9 game pages plus Mobile App were counted as passes when nothing real was checked. Lord Ping Spain now checks its own pages: Online Slots, Jackpots, Megaways, Live Casino, Casino Games, Table Games and Video Bingo. Checked on 2026-12-10: 19 pages passed and Mobile App was skipped, because it doesn't exist there.
+- **A "page not found" page is never counted as a banner pass.** On any brand, if a page in the banner check answers "page not found", it is now listed as skipped with that reason. It is no longer checked as if it were a real page.
+- **Review no longer blames the site for pages the test made up.** Review saw the "page not found" answers and called them a site problem, even though those pages work on the site. Before deciding, Review now checks whether the site's own home page links to the missing address. If it doesn't, Review says the test opened an address this brand doesn't use, which is a test problem. Tested on the 2026-12-10 Lord Ping Spain run: it now says "test problem" and names the addresses.
+- **Review can now see why a banner page failed.** The banner check's error only said "failed on 3 page(s)". It now gives each page's reason too, for example a page taking too long to load, so Review can tell a slow moment from a broken banner.
+
+### Changed
+
+- **Review uses a newer, more careful AI model.** Review's verdicts now come from Claude Sonnet 5.5 on high effort, which thinks before it answers, instead of the older Sonnet 4.6. If the model ever declines a request, the earlier Sonnet answers instead of Review coming back empty. Visual Check keeps its current model.
+
 ## [Unreleased] - 2026-12-09
 
 ### Fixed
