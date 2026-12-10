@@ -2646,6 +2646,10 @@ headline, because the later run's result per check wins.
 The storage clean-up and the local clean-up now treat each run folder as a run.
 "Newest 3 per brand + country" therefore counts runs, so two runs on one day
 use two of the three places. The 90-day rule still covers everything recent.
+Reeve approved this on 2026-12-10. Everything else in the retention rule is
+unchanged: 90 days, pins, and `report.json` / `data.json` / `history.json`
+never deleted. If the page explains retention anywhere, say "newest 3 runs",
+not "newest 3 days".
 
 ### Still open
 
