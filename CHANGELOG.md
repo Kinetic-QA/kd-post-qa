@@ -9,6 +9,33 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [Unreleased] - 2026-12-10
+
+### Added
+
+- **A ticket that lists several markets can now be checked in one go.** The Review page shows tick boxes for the markets (for example UK, IE, ROW, ES). Each ticked market is checked one after another and a single comment is posted at the end that names every market, tags each finding with its market, and fails if any market fails. This works for both page checks and image comparisons.
+- **The check now pauses between markets so you can switch your VPN.** Before each market after the first it stops and says "Switch your VPN to IE", with buttons to check the VPN again, continue, or skip that market. After you press "I switched it" the checker also waits for your internet address to change (like the main test runner does) and warns if it has not, so a VPN that has not finished switching is caught.
+- **The checker now reads your answers and works like an agent.** When you answer a question, the AI re-reads the ticket with your answers and can look things up in the Confluence standards (such as the Brands & GEO Mapping page). The Review page shows "How your answers were used" and what it looked up.
+- **The site address can now come from Confluence.** When our own address list has no live site for a brand and market, the checker reads the "Brands & GEO Mapping" page. UK and COM, and CA and EN-CA, are treated as the same market.
+- **A "Confirm before the check starts" panel on the Review page.** It lists the VPN, screen size, links and ticket status, and the check starts only after you confirm. It replaces the pop-up that could be blocked.
+- **A "Save answers" button for tickets that cannot be checked yet.** The questions are still asked and your answers are kept.
+
+### Changed
+
+- **Remarks now hold only what really matters to someone reading the ticket.** Removed "The platform was taken from the pre-check", "The page was checked on the live site, logged out", every "The reviewer …" line and the per-market tally lines. The only automatic Remark left is the standard's "not checked" line for a market you chose not to check.
+- **Questions now sit above the check results, and old results stay hidden until a check has run.** Earlier results are also hidden in the ticket list while a check is in progress, and "Recheck ticket" no longer shows while a check is being prepared or running.
+- **Table cells in Jira tickets are now separated when the checker reads them,** and line breaks inside a paragraph are kept.
+- **The AI is told to look up only the address the check will use** (the live address for a post-check, the QA address for a pre-check).
+
+### Fixed
+
+- **The Submit button now starts the check.** It used to do nothing on some tickets.
+- **Links in a Jira table no longer run into the next cell.** For example "…/es/casino/nuevos/9hreflanges-ES" is now read as the real link.
+- **A ticket listing several markets no longer gets stuck on "no live URL".** The checker asks which markets to check instead of failing.
+- **A ticket that cannot be checked no longer shows a "Decisions recorded" box you cannot answer.**
+
+---
+
 ## [Unreleased] - 2026-12-05
 
 ### Added

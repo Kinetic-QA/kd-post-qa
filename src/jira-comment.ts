@@ -196,12 +196,11 @@ export const POST_CHECK_FAIL_SENTENCE = 'There are still issues found in the pos
 // Protocol §5.5) — say so in Remarks (Standing Rules #12 default lines, as of
 // 2026-10-14). A pre-check has no default Remarks.
 export function postCheckRemarks(phase: CheckPhase, geo: string | undefined): string[] | undefined {
-  return phase === 'post-check'
-    ? [
-        'The platform was taken from the pre-check.',
-        `The page was checked on the live ${geo ? `${geo} ` : ''}site, logged out.`,
-      ]
-    : undefined;
+  // Both old default lines were removed: the platform is in the ticket and
+  // "logged out on the live site" is the norm for a post-check. Remarks now
+  // hold only what a reader of the ticket really needs to know.
+  void phase; void geo;
+  return undefined;
 }
 
 // Screenshots go inline in the comment body, directly under the item they

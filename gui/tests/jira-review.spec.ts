@@ -155,14 +155,14 @@ test.describe('answers', () => {
     expect(L.answerValue('unresolved', '')).toBe('Clarification still required');
     expect(L.answerValue('Use X', '')).toBe('Use X');
   });
-  test('answers become plain third-person Remarks; unresolved ones are left out', () => {
+  test('Remarks keep only what matters to a reader: answers that just steered the check are left out', () => {
     const lines = L.remarksFromDecisions([
-      { id: 'platform-unchecked', answer: 'Mobile will be checked separately and confirmed', unresolved: false },
+      { id: 'platform-unchecked', answer: 'Mobile will be checked separately', unresolved: false },
       { id: 'destination-conflict', answer: 'Use the description', unresolved: false },
+      { id: 'geo-choice', answer: 'UK, IE', unresolved: false },
       { id: 'missing-criteria', answer: 'Clarification still required', unresolved: true },
     ], 'The reviewer');
-    expect(lines).toHaveLength(2);
-    for (const l of lines) { expect(l).toMatch(/^(The reviewer|The description)/); expect(l).not.toMatch(/\b(I|my|you)\b/i); }
+    expect(lines).toEqual([]);
   });
 });
 

@@ -141,6 +141,7 @@ export interface ReadinessInput {
   brand: string | null;
   geo: string | undefined;
   envUrl: string | null; // QA URL for pre-check, live URL for post-check
+  ticketUrls?: string[]; // every link written in the description and the comments (sample URLs)
 }
 
 const TO_FOLLOW = /\b(to follow|tbc|tbd|to be confirmed|to be advised)\b/i;
@@ -182,13 +183,20 @@ export function buildReadiness(i: ReadinessInput): ReadinessItem[] {
   }
 
   const envWord = i.phase === 'post-check' ? 'Live' : 'QA';
-  items.push(i.envUrl
-    ? { label: `${envWord} URL available`, level: 'ok', detail: i.envUrl }
-    : { label: `${envWord} URL available`, level: 'fail', detail: `No ${envWord.toLowerCase()} URL is configured for this brand/GEO.` });
+  const ticketUrls = i.ticketUrls ?? [];
+  const shown = ticketUrls.slice(0, 3).join(', ') + (ticketUrls.length > 3 ? ` (+${ticketUrls.length - 3} more)` : '');
+  if (i.envUrl) {
+    items.push({ label: `${envWord} URL available`, level: 'ok', detail: i.envUrl });
+  } else if (ticketUrls.length > 0) {
+    // No configured site for this brand/GEO, but the ticket itself gives sample links.
+    items.push({ label: `${envWord} URL available`, level: 'warn', detail: `No ${envWord.toLowerCase()} URL is configured for this brand/GEO; the link(s) written on the ticket can be used instead: ${shown}` });
+  } else {
+    items.push({ label: `${envWord} URL available`, level: 'fail', detail: `No ${envWord.toLowerCase()} URL is configured for this brand/GEO, and the ticket gives no link.` });
+  }
 
-  const hasRef = i.attachmentCount > 0 || HAS_LINK.test(desc);
+  const hasRef = i.attachmentCount > 0 || HAS_LINK.test(desc) || ticketUrls.length > 0;
   items.push(hasRef
-    ? { label: 'Reference available', level: 'ok', detail: i.attachmentCount > 0 ? `${i.attachmentCount} attachment(s) on the ticket.` : 'A link is present in the description.' }
+    ? { label: 'Reference available', level: 'ok', detail: ticketUrls.length > 0 ? `Link(s) on the ticket: ${shown}` : `${i.attachmentCount} attachment(s) on the ticket.` }
     : { label: 'Reference available', level: 'warn', detail: 'No attachment or link found — confirm the ticket needs no design, asset or document.' });
 
   const expectedStatus = i.phase === 'post-check' ? 'Production QA / Approved' : 'Ready For QA';

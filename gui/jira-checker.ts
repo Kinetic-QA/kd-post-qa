@@ -18,9 +18,10 @@ import { JiraClient, JiraComment, jiraWriteBlockedReason } from '../src/jira-cli
 import { parseTestType } from '../src/requirements-parser';
 import { interpretTicket, normalizeEvidencePlan, splitOutOfScope, VisualCheckKind, DraftedTestCase, EvidenceTarget } from '../src/ticket-interpreter';
 import { resolveTestFile, runPlaywrightTestAsync, SUPPORTED_TEST_TYPES, TestRunResult } from '../src/test-runner';
-import { buildDecisions, detectPlatforms, ReviewPlatform, listedMarkets } from './jira-review-support';
+import { buildDecisions, detectPlatforms, ReviewPlatform, listedMarkets, extractUrls } from './jira-review-support';
 import { adviceSentences } from './finding-wording';
 import { getQAUrl, getLiveUrl, getBrandEntry, resolveBrandFromProjectKey } from '../helpers/brand-urls';
+import { confluenceLiveUrl } from '../src/confluence-brand-urls';
 import {
   buildCommentAdf, commentPreviewText, adfDocToPreviewText,
   adfDoc, adfPara, adfBold, adfText, adfBulletList,
@@ -233,7 +234,7 @@ interface SessionExtras {
   createdTickets?: Record<string, { key: string; url: string }>;
 }
 
-interface PlaywrightCheckSession extends SessionExtras {
+export interface PlaywrightCheckSession extends SessionExtras {
   kind: 'playwright';
   testType: string;
   testFile: string;
@@ -256,6 +257,8 @@ interface SiteVsSiteSession extends SessionExtras {
   qaUrl: string;
   liveUrl: string;
   geo?: string;
+  // Several markets folded into one comment: each market's own session.
+  markets?: VisualMarketSession[];
 }
 
 interface AssetVsSiteSession extends SessionExtras {
@@ -267,8 +270,11 @@ interface AssetVsSiteSession extends SessionExtras {
   geo?: string;
   siteBuffers: Buffer[];
   siteUrl: string;
+  // Several markets folded into one comment: each market's own session.
+  markets?: VisualMarketSession[];
 }
 
+type VisualMarketSession = SiteVsSiteSession | AssetVsSiteSession;
 type CheckSession = PlaywrightCheckSession | SiteVsSiteSession | AssetVsSiteSession;
 
 function visualSuccess(r: VisualCompareResult): boolean {
@@ -319,6 +325,15 @@ async function annotatedEvidence(s: CheckSession): Promise<{ images: EvidenceIma
   };
 
   const images: EvidenceImage[] = [];
+  if (s.kind === 'visual' && s.markets) {
+    // One comment, several markets: each market's images are drawn with its own verdict and GEO.
+    for (const m of s.markets) {
+      const e = await annotatedEvidence(m);
+      images.push(...e.images.map(i => ({ ...i, filename: `${m.geo ?? 'market'}-${i.filename}` })));
+      warnings.push(...e.warnings);
+    }
+    return { images, warnings };
+  }
   if (s.kind === 'playwright' && s.bulletEvidence) {
     // Already boxed, captioned and made for their own bullet.
     return {
@@ -454,10 +469,92 @@ function scopePagesFromBody(body: unknown): string[] {
   return Array.isArray(pages) ? pages.map(String).map(p => p.trim()).filter(Boolean) : [];
 }
 
+// A ticket that lists several markets is checked one market at a time, but the
+// comment is ONE: it names every market and carries each market's items,
+// failures and evidence, each tagged with its market.
+export function tagMarket(s: PlaywrightCheckSession, market: string): void {
+  const tag = (t: string) => `[${market}] ${t}`;
+  s.geo = market;
+  s.checkItems = s.checkItems.map(tag);
+  s.testResult = { ...s.testResult, errors: s.testResult.errors.map(tag), passedTests: s.testResult.passedTests?.map(tag) };
+  if (s.bulletEvidence) s.bulletEvidence = s.bulletEvidence.map(b => ({ ...b, text: tag(b.text) }));
+}
+
+export function mergeMarketSessions(prev: PlaywrightCheckSession, next: PlaywrightCheckSession): PlaywrightCheckSession {
+  const a = prev.testResult, b = next.testResult;
+  const evidenceOf = (s: PlaywrightCheckSession): BulletEvidence[] => s.bulletEvidence ?? s.checkItems.map(text => ({ text, images: [] }));
+  const planOf = (s: PlaywrightCheckSession) => s.evidencePlan ?? s.checkItems.map(() => null);
+  const passedTests = a.passedTests || b.passedTests ? [...(a.passedTests ?? []), ...(b.passedTests ?? [])] : undefined;
+  return {
+    ...next,
+    geo: [prev.geo, next.geo].filter(Boolean).join(', '),
+    checkItems: [...prev.checkItems, ...next.checkItems],
+    evidencePlan: [...planOf(prev), ...planOf(next)],
+    bulletEvidence: prev.bulletEvidence || next.bulletEvidence ? [...evidenceOf(prev), ...evidenceOf(next)] : undefined,
+    scopePages: [...new Set([...(prev.scopePages ?? []), ...(next.scopePages ?? [])])],
+    platformsRun: [...new Set([...(prev.platformsRun ?? []), ...(next.platformsRun ?? [])])],
+    testResult: {
+      ...b,
+      success: a.success && b.success,
+      durationMs: a.durationMs + b.durationMs,
+      passed: a.passed + b.passed, failed: a.failed + b.failed, skipped: a.skipped + b.skipped,
+      errors: [...a.errors, ...b.errors],
+      screenshotPaths: [...a.screenshotPaths, ...b.screenshotPaths],
+      videoPaths: [...a.videoPaths, ...b.videoPaths],
+      screenshotPlatforms: { ...(a.screenshotPlatforms ?? {}), ...(b.screenshotPlatforms ?? {}) },
+      passedTests,
+    },
+  };
+}
+
+// The image-comparison equivalent: tag one market's wording, then fold the markets
+// into one session whose result covers all of them and whose images are each
+// market's own.
+export function tagVisualMarket(s: VisualMarketSession, market: string): void {
+  const tag = (t: string) => `[${market}] ${t}`;
+  s.geo = market;
+  s.checkItems = s.checkItems.map(tag);
+  s.result = { ...s.result, findings: s.result.findings.map(f => ({ ...f, title: tag(f.title) })), breakdown: s.result.breakdown.map(r => ({ ...r, field: tag(r.field) })) };
+}
+
+export function mergeVisualSessions(prev: VisualMarketSession, next: VisualMarketSession): VisualMarketSession {
+  const markets = [...(prev.markets ?? [prev]), next];
+  const bad = markets.find(m => !visualSuccess(m.result));
+  const result: VisualCompareResult = {
+    ...next.result,
+    status: bad ? bad.result.status : next.result.status,
+    findings: markets.flatMap(m => m.result.findings),
+    breakdown: markets.flatMap(m => m.result.breakdown),
+  };
+  return {
+    ...next,
+    geo: markets.map(m => m.geo).filter(Boolean).join(', '),
+    checkItems: markets.flatMap(m => m.checkItems),
+    scopePages: [...new Set(markets.flatMap(m => m.scopePages ?? []))],
+    result,
+    markets,
+  };
+}
+
 // In-memory only — a POC-scale hold between "Check" and "Commit" on the same
 // running GUI process. Screenshot paths/buffers are server-local, so they
 // never need to round-trip through the browser between these two steps.
 const checkSessions = new Map<string, CheckSession>();
+
+// Stores a visual check's session; for a multi-market ticket it is folded into the
+// one session the comment is built from.
+function foldVisualMarket(key: string, session: VisualMarketSession, body: unknown): VisualMarketSession {
+  const b = body as { market?: unknown; accumulate?: unknown } | undefined;
+  const market = typeof b?.market === 'string' ? b.market.trim() : '';
+  let finalSession: VisualMarketSession = session;
+  if (market) {
+    tagVisualMarket(session, market);
+    const earlier = b?.accumulate ? checkSessions.get(key) : undefined;
+    if (earlier && earlier.kind === 'visual') finalSession = mergeVisualSessions(earlier, session);
+  }
+  checkSessions.set(key, finalSession);
+  return finalSession;
+}
 
 // What the review page shows while a check runs, and the one-check-at-a-time
 // guard: a check sets process-wide TEST_* variables for the spawned test, so
@@ -516,6 +613,24 @@ function wrapAsync(handler: (req: Request, res: Response) => Promise<void>) {
       }
     });
   };
+}
+
+// The reviewer's answers, sent as JSON in ?answers=. Anything malformed is ignored; sizes are capped.
+function parseClarifications(raw: unknown): Array<{ question: string; answer: string }> {
+  try {
+    const list: unknown = JSON.parse(String(raw ?? '[]'));
+    if (!Array.isArray(list)) return [];
+    return list.slice(0, 8).flatMap((x: { question?: unknown; answer?: unknown }) => {
+      const q = typeof x?.question === 'string' ? x.question.trim().slice(0, 400) : '';
+      const a = typeof x?.answer === 'string' ? x.answer.trim().slice(0, 800) : '';
+      return q && a ? [{ question: q, answer: a }] : [];
+    });
+  } catch { return []; }
+}
+
+// "UK, IE, ROW, ES" -> ['UK','IE','ROW','ES']; a single market gives one entry.
+function splitMarkets(geo: string | undefined): string[] {
+  return (geo ?? '').split(/\s*(?:,|\/|&|\+|\band\b)\s*/i).map(s => s.trim().toUpperCase()).filter(Boolean);
 }
 
 export function registerJiraCheckerRoutes(app: Express): void {
@@ -619,7 +734,18 @@ export function registerJiraCheckerRoutes(app: Express): void {
     const hasImageAttachment = ticket.attachments.some(a => a.mimeType?.startsWith('image/'));
     const firstImageAttachment = ticket.attachments.find(a => a.mimeType?.startsWith('image/')) ?? null;
 
-    const interpreted = await interpretTicket(ticket.summary, ticket.description, hasImageAttachment, key);
+    // The whole ticket, not only its description: people add the brand, market,
+    // pages and sample links in comments. The QA team's own earlier check
+    // comments are left out so a past result is not mistaken for a requirement.
+    const qaCommentIds = new Set(qaComments.map(q => q.id));
+    // The reviewer's own answers to the page's questions (sent when the page reads the
+    // ticket again after "Submit decisions") are interpreted by the agent (see
+    // ticket-interpreter.ts), which may check them against the Confluence standards.
+    const clarifications = parseClarifications(req.query.answers);
+    const ticketText = [ticket.description, ...comments.filter(c => !qaCommentIds.has(c.id)).map(c => c.bodyText)].filter(Boolean).join('\n\n');
+    const ticketUrls = extractUrls([ticketText, ...clarifications.map(c => c.answer)].join('\n\n'));
+
+    const interpreted = await interpretTicket(ticket.summary, ticketText, hasImageAttachment, key, clarifications);
     if (interpreted) {
       testType = testType ?? interpreted.testType;
       checkItems = interpreted.checkItems;
@@ -641,10 +767,17 @@ export function registerJiraCheckerRoutes(app: Express): void {
     }
     const testCasesWarning = interpreted ? undefined : TEST_CASE_FAILURE_WARNING;
     if (resolvedBrand) params.BRAND = resolvedBrand;
+    // A ticket can list several markets ("UK, IE, ROW, ES"). The checker runs one market
+    // at a time, so it never guesses: the review page asks which one, then loads the
+    // ticket again with ?geo=<that market>.
+    const geoListed = splitMarkets(params.GEO);
+    const geoPicked = String(req.query.geo ?? '').trim().toUpperCase();
+    if (geoListed.length > 1 && geoListed.includes(geoPicked)) params.GEO = geoPicked;
+    const geoChoices = geoListed.length > 1 && params.GEO !== geoPicked ? geoListed : [];
 
     // Post-check runs on the live site, pre-check on QA (Protocol §5.1–§5.5).
     const envUrl = resolvedBrand && params.GEO
-      ? (phase === 'post-check' ? getLiveUrl(resolvedBrand, params.GEO) : getQAUrl(resolvedBrand, params.GEO))
+      ? (phase === 'post-check' ? (getLiveUrl(resolvedBrand, params.GEO) ?? await confluenceLiveUrl(resolvedBrand, params.GEO)) : getQAUrl(resolvedBrand, params.GEO))
       : null;
     const retest: RetestInfo | null = detectRetest(ticket.status, phase, qaComments);
     const samePass = myAccountId ? findSamePassComment(comments, myAccountId, phase) : null;
@@ -656,6 +789,7 @@ export function registerJiraCheckerRoutes(app: Express): void {
       brand: resolvedBrand,
       geo: params.GEO,
       envUrl,
+      ticketUrls,
     });
     if (droppedStatements.length > 0) {
       readiness.push({
@@ -677,8 +811,8 @@ export function registerJiraCheckerRoutes(app: Express): void {
       description: ticket.description,
       comments: comments.map(c => ({ id: c.id, author: c.authorName, created: c.created, text: c.bodyText, isQa: qaIds.has(c.id) })),
       brand: resolvedBrand ?? undefined,
-      geo: params.GEO,
-      marketRecorded: resolvedBrand && params.GEO ? getBrandEntry(resolvedBrand, params.GEO) !== null : true,
+      geo: geoChoices.length ? undefined : params.GEO,
+      marketRecorded: geoChoices.length || !(resolvedBrand && params.GEO) ? true : getBrandEntry(resolvedBrand, params.GEO) !== null,
       // Standing Rules #31: every market the ticket lists, not only the one the
       // interpreter picked, must be on the recorded list for the brand.
       otherUnrecordedMarkets: resolvedBrand
@@ -691,6 +825,10 @@ export function registerJiraCheckerRoutes(app: Express): void {
     const extra = () => ({
       ...priors,
       readiness,
+      ticketUrls,
+      geoOptions: geoChoices,
+      answerNotes: interpreted?.answerNotes ?? [],
+      toolTrace: interpreted?.toolTrace ?? [],
       decisions,
       requiredPlatforms,
       checkedPlatforms,
@@ -879,7 +1017,8 @@ export function registerJiraCheckerRoutes(app: Express): void {
     // Standard; Protocol §5.3–§5.5).
     if (params?.BRAND && params?.GEO) {
       const isLive = phase === 'post-check';
-      const envUrl = isLive ? getLiveUrl(params.BRAND, params.GEO) : getQAUrl(params.BRAND, params.GEO);
+      // Live addresses: the fixed list first, then the Confluence Brands & GEO Mapping page.
+      const envUrl = isLive ? (getLiveUrl(params.BRAND, params.GEO) ?? await confluenceLiveUrl(params.BRAND, params.GEO)) : getQAUrl(params.BRAND, params.GEO);
       if (isLive && !envUrl) {
         res.status(400).json({ error: `No live URL is configured for ${params.BRAND} ${params.GEO} — a post-check can't run against QA.` });
         return;
@@ -967,7 +1106,15 @@ export function registerJiraCheckerRoutes(app: Express): void {
         captureWarnings.push(`Per-bullet screenshots could not be captured (${getErrorMessage(e)}), so the check's own screenshots are used instead.`);
       }
     }
-    checkSessions.set(key, session);
+    // A multi-market ticket: tag this market's items, then fold it into the one comment.
+    const marketTag = typeof req.body?.market === 'string' ? req.body.market.trim() : '';
+    let finalSession: PlaywrightCheckSession = session;
+    if (marketTag) {
+      tagMarket(session, marketTag);
+      const earlier = req.body?.accumulate ? checkSessions.get(key) : undefined;
+      if (earlier && earlier.kind === 'playwright') finalSession = mergeMarketSessions(earlier, session);
+    }
+    checkSessions.set(key, finalSession);
 
     // Real inline images, not just a count — this is what actually posts to
     // Jira on Commit, so the preview should show it, not describe it.
@@ -994,7 +1141,8 @@ export function registerJiraCheckerRoutes(app: Express): void {
       screenshots,
       evidenceWarnings: [...captureWarnings, ...evidence.warnings],
       videoFilenames,
-      preview: sessionPreview(session),
+      // The comment covers every market checked so far; the numbers above are this market's.
+      preview: sessionPreview(finalSession),
       // Only what the test's own results show ran (mobile needs TEST_MOBILE=true).
       platformsChecked: platformsRun,
     });
@@ -1057,7 +1205,7 @@ export function registerJiraCheckerRoutes(app: Express): void {
         remarks: postCheckRemarks(phase, geo),
         retest: retestFromBody(req.body?.retest, visualSuccess(result)),
       };
-      checkSessions.set(key, session);
+      const finalSession = foldVisualMarket(key, session, req.body);
       const evidence = await annotatedEvidence(session);
 
       res.json({
@@ -1070,7 +1218,7 @@ export function registerJiraCheckerRoutes(app: Express): void {
         screenshots: evidence.images.map(img => ({ filename: img.filename, dataUri: `data:image/png;base64,${img.buffer.toString('base64')}` })),
         evidenceWarnings: evidence.warnings,
         platformsChecked: ['desktop'] as ReviewPlatform[],
-        preview: sessionPreview(session),
+        preview: sessionPreview(finalSession),
       });
       return;
     }
@@ -1115,7 +1263,7 @@ export function registerJiraCheckerRoutes(app: Express): void {
       remarks: postCheckRemarks(phase, geo),
       retest: retestFromBody(req.body?.retest, visualSuccess(result)),
     };
-    checkSessions.set(key, session);
+    const finalSession = foldVisualMarket(key, session, req.body);
     const evidence = await annotatedEvidence(session);
 
     res.json({
@@ -1131,7 +1279,7 @@ export function registerJiraCheckerRoutes(app: Express): void {
       ],
       evidenceWarnings: evidence.warnings,
       platformsChecked: ['desktop'] as ReviewPlatform[],
-      preview: sessionPreview(session),
+      preview: sessionPreview(finalSession),
     });
   }));
 
@@ -1246,6 +1394,29 @@ export function registerJiraCheckerRoutes(app: Express): void {
       if (typeof r.data?.country === 'string') found = { country: r.data.country, region: String(r.data.region ?? ''), city: String(r.data.city ?? '') };
     } catch { /* a failed lookup becomes "confirm by hand", never an error */ }
     res.json(vpnVerdict(geo, found));
+  }));
+
+  // Several markets: the outbound IP address now, and — after the person switches VPN —
+  // a short wait for it to differ from the one before (same idea as the regression
+  // runner's "Continue": a VPN showing "Connected" can still be on the old route).
+  // Read-only; a failed lookup never blocks anything.
+  const outboundIp = async (): Promise<string | null> => {
+    try {
+      const r = await axios.get('https://ipinfo.io/json', { timeout: 6_000 });
+      return typeof r.data?.ip === 'string' ? r.data.ip : null;
+    } catch { return null; }
+  };
+  app.get('/jira/vpn-ip', wrapAsync(async (_req, res) => { res.json({ ip: await outboundIp() }); }));
+  app.get('/jira/vpn-wait', wrapAsync(async (req, res) => {
+    const from = String(req.query?.from ?? '').slice(0, 64);
+    if (!from) { res.json({ changed: null, ip: await outboundIp(), from: null }); return; }
+    let ip: string | null = null;
+    for (let attempt = 0; attempt < 6; attempt++) {
+      ip = await outboundIp();
+      if (ip && ip !== from) { res.json({ changed: true, ip, from }); return; }
+      await new Promise(r => setTimeout(r, 2_000));
+    }
+    res.json({ changed: false, ip, from });
   }));
 
   // The readiness gate: what would happen to the ticket's status as the pass starts.

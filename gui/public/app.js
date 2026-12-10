@@ -3312,7 +3312,7 @@ investigateExportBtn.addEventListener('click', () => {
   // below, so none of the checking logic is duplicated in the new UI.
   const emit = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail }));
 
-  async function loadTicket(rawKey) {
+  async function loadTicket(rawKey, geo, answers) {
     const key = String(rawKey ?? '').trim().toUpperCase();
     if (!key) return;
     hideAll();
@@ -3321,7 +3321,7 @@ investigateExportBtn.addEventListener('click', () => {
     let loaded = null;
     let loadError = null;
     try {
-      const res = await fetch(`/jira/ticket?key=${encodeURIComponent(key)}`);
+      const res = await fetch(`/jira/ticket?key=${encodeURIComponent(key)}${geo ? `&geo=${encodeURIComponent(geo)}` : ''}${answers && answers.length ? `&answers=${encodeURIComponent(JSON.stringify(answers))}` : ''}`);
       const data = await res.json();
       if (!res.ok) {
         loadError = { key, status: res.status, error: data.error ?? 'Failed to load ticket' };
@@ -3508,7 +3508,11 @@ investigateExportBtn.addEventListener('click', () => {
   // confirms the VPN/GEO, the viewport and the assets; confirming IS the approval
   // for the one automatic move (Ready For QA -> In Review, or Approved -> Post
   // Release QA). Asked once per loaded ticket. Returns false to stop the pass.
+  // The Review page asks for this confirmation itself, on the page, before it starts
+  // the check (a browser can block the pop-up below); then this is set for one run.
+  let startPreConfirmed = false;
   async function startGate() {
+    const preConfirmed = startPreConfirmed; startPreConfirmed = false;
     if (!current?.key || current.startConfirmed) return true;
     let info;
     try {
@@ -3539,7 +3543,7 @@ investigateExportBtn.addEventListener('click', () => {
     if (info.plan.action === 'ask') { alert(lines.join('\n')); return false; }
     if (info.writeBlocked && info.plan.action === 'move') lines.push('', '(Staging: Jira writes are blocked, so the ticket will not really be moved.)');
     lines.push('', 'OK = everything above is in place, start. Cancel = do not start.');
-    if (!confirm(lines.join('\n'))) return false;
+    if (!preConfirmed && !confirm(lines.join('\n'))) return false;
     try {
       const res = await fetch('/jira/start-qa', {
         method: 'POST',
@@ -3716,8 +3720,12 @@ investigateExportBtn.addEventListener('click', () => {
     // Runs the status and VPN start checks now (fresh, when the checker is started): { plan, vpn }.
     startChecks: () => runStartChecks(),
     // Runs whichever check suits the loaded ticket (functional spec or visual compare).
-    runCheck() {
+    runCheck(opts) {
       if (!current?.key) return false;
+      startPreConfirmed = Boolean(opts && opts.confirmed);
+      // A ticket with several markets: the server folds each market into the one comment.
+      current.market = opts && opts.market ? String(opts.market) : undefined;
+      current.accumulate = Boolean(opts && opts.accumulate);
       (current.kind === 'visual' ? compareBtn : checkBtn).click();
       return true;
     },

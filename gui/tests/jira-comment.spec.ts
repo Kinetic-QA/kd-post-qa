@@ -127,11 +127,8 @@ test.describe('re-test comments', () => {
 });
 
 test.describe('post-check Remarks', () => {
-  test('default lines are the two from Standing Rules #12, in order', () => {
-    expect(postCheckRemarks('post-check', 'UK')).toEqual([
-      'The platform was taken from the pre-check.',
-      'The page was checked on the live UK site, logged out.',
-    ]);
+  test('a post-check adds no default lines', () => {
+    expect(postCheckRemarks('post-check', 'UK')).toBeUndefined();
   });
 
   test('a pre-check has none', () => {
@@ -175,6 +172,6 @@ test.describe('visual checks', () => {
     const doc = buildVisualCommentAdf('site-vs-site', result(), [], 'post-check', { scopePages: ['Homepage'], remarks: postCheckRemarks('post-check', 'UK') });
     expect(nodeTypes(doc)).toContain('rule');
     expect(text(doc)).toContain('No issues were identified during post-checking.');
-    expect(text(doc)).toContain('The platform was taken from the pre-check.');
+    expect(text(doc)).not.toContain('The platform was taken from the pre-check.');
   });
 });
