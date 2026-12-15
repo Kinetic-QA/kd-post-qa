@@ -242,7 +242,46 @@ async function gather(input: FactsInput, deps: Deps): Promise<FailureFacts> {
   lines.push(...await historyLines(input, deps));
 
   for (const url of recheckUrls.slice(0, 2)) lines.push(await recheck(url, deps));
+  const notFound = trace.pageErrors.filter(e => e.status === 404).map(e => e.url);
+  if (notFound.length > 0) lines.push(...await homeLinkLines(notFound, deps));
   return { lines };
+}
+
+/**
+ * A "page not found" can mean the site lost a page, or that the test opened
+ * an address this brand never used (LP ES 2026-12-10: the banner check opened
+ * Slingo's /slots/, /casino/... on a site whose categories are /tragaperras/,
+ * /juegos-casino/...). Whether the site's own home page links to the address
+ * tells the two apart.
+ */
+async function homeLinkLines(urls: string[], deps: Deps): Promise<string[]> {
+  const home = `${new URL(urls[0]).origin}/`;
+  let html: string;
+  try {
+    const res = await (deps.fetchFn ?? fetch)(home, { redirect: 'follow', headers: { 'user-agent': BROWSER_UA }, signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) return [];
+    html = await res.text();
+  } catch {
+    return [];
+  }
+  const pathOf = (u: string) => new URL(u, home).pathname.replace(/\/?$/, '/');
+  const linked = new Set<string>();
+  for (const m of html.matchAll(/href="([^"#]+)/g)) {
+    try { linked.add(pathOf(m[1])); } catch { /* not an address */ }
+  }
+  const lines: string[] = [];
+  const unlinked = urls.filter(u => !linked.has(pathOf(u)));
+  if (unlinked.length > 0) {
+    const shown = unlinked.slice(0, 4).map(pathOf).join(', ') + (unlinked.length > 4 ? ` and ${unlinked.length - 4} more` : '');
+    const one = unlinked.length === 1;
+    lines.push(`The site's own home page (${home}) does not link to ${one ? 'the missing address' : 'any of the missing addresses'} (${shown}). Visitors never reach ${one ? 'it' : 'them'} from the site, so the test is most likely opening an address this brand does not use (a script issue), not a page the site lost.`);
+  }
+  const reachable = urls.filter(u => linked.has(pathOf(u)));
+  if (reachable.length > 0) {
+    const more = reachable.length - 1;
+    lines.push(`The site's own home page does link to ${pathOf(reachable[0])}${more > 0 ? ` and ${more} other missing address${more === 1 ? '' : 'es'}` : ''}, so visitors can reach a page that is not found.`);
+  }
+  return lines;
 }
 
 /** Cached for two minutes per failing check, so Review and the ticket draft share one look. */

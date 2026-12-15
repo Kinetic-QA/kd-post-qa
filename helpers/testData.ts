@@ -254,12 +254,15 @@ function randomFrom<T>(arr: T[]): T {
 /**
  * Generates a random valid Spanish mobile number. The form already shows
  * "+34" as the country code prefix, so we supply the 9-digit national
- * number — Spanish mobiles start with 6 or 7.
+ * number. Spanish mobiles start with 6, or with 71-74: other 7x prefixes
+ * (70, 75-79) are not mobile ranges, and the registration form rejects them
+ * with "Número de teléfono no válido" (SC ES mobile, 2026-12-09: 797896439
+ * failed REG-01's first try, which is why it showed as flaky).
  */
 export function generateSpanishMobile(): string {
-  const firstDigit = randomFrom([6, 7]);
-  const rest = Array.from({ length: 8 }, () => Math.floor(Math.random() * 10)).join('');
-  return `${firstDigit}${rest}`;
+  const prefix = randomFrom(['6', '6', '6', '71', '72', '73', '74']);
+  const rest = Array.from({ length: 9 - prefix.length }, () => Math.floor(Math.random() * 10)).join('');
+  return `${prefix}${rest}`;
 }
 
 export function generateUKMobile(): string {

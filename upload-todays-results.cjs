@@ -4,12 +4,12 @@
 // detected brand to the shared OneDrive folder the QA Automated Regression
 // page reads (helpers/onedrive-upload.cjs) — the same thing the GUI's
 // "Upload to OneDrive" button does, for every brand touched today at once.
-// Netlify is no longer uploaded to (2026-12-04); the old site stays online.
 //
 // Usage:
 //   node upload-todays-results.cjs                  (today's date)
 //   TEST_DATE=2026-09-10 node upload-todays-results.cjs   (a specific date)
 //   --keep-traces   don't clear passed/skipped tests' traces afterwards
+//   --keep-local    don't clear older day folders (already in OneDrive) from this computer
 //
 // From the STAGING copy the files go to a throwaway temp folder instead of the
 // shared one, and traces are only reported, never removed.
@@ -68,13 +68,17 @@ function run(cmd, extraEnv = {}) {
 
   run('node dashboard/build-data.cjs');
 
-  // Per brand: upload to OneDrive (newest run per GEO for the date). Only when
+  // Per brand: upload to OneDrive (every finished run of the date that OneDrive
+  // does not have yet, each in its own run folder; it also rebuilds data.json
+  // once the runs are there). Only when
   // that went through are the traces of passed/skipped tests removed; failed
   // and flaky tests keep theirs.
   const keepTraces = process.argv.includes('--keep-traces');
   const staging = isStaging();
   const { prunePassedTraces } = require('./scripts/prune-passed-traces.cjs');
-  const { uploadToOneDrive } = require('./helpers/onedrive-upload.cjs');
+  const { uploadToOneDrive, oneDriveDataDir } = require('./helpers/onedrive-upload.cjs');
+  const { pruneLocalRuns } = require('./scripts/prune-local-runs.cjs');
+  const keepLocal = process.argv.includes('--keep-local');
   const uploaded = [];
   const failed = [];
   for (const brand of brands) {
@@ -87,8 +91,20 @@ function run(cmd, extraEnv = {}) {
       failed.push(brand);
       continue;
     }
-    if (keepTraces) continue;
-    for (const line of prunePassedTraces({ root: TEST_REPORTS, brand, date: dateStr, dryRun: staging }).log) console.log(line);
+    if (!keepTraces) {
+      for (const line of prunePassedTraces({ root: TEST_REPORTS, brand, date: dateStr, dryRun: staging }).log) console.log(line);
+    }
+    // Older days of this brand that are now in OneDrive leave this computer;
+    // the newest 3 runs per country stay, and so does any run whose only
+    // screenshots and recordings are on this computer (2026-12-08).
+    if (!keepLocal) {
+      try {
+        const local = pruneLocalRuns({ root: TEST_REPORTS, oneDriveDir: oneDriveDataDir().dir, brands: [brand], dryRun: staging });
+        for (const line of local.log) console.log(line);
+      } catch (err) {
+        console.error(`${brand}: uploaded fine, but older runs could not be cleared from this computer: ${err.message}`);
+      }
+    }
   }
 
   console.log(`\nDone — ${dateStr}: uploaded to OneDrive: ${uploaded.join(', ') || 'none'}` +

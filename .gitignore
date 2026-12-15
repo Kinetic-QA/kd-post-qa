@@ -39,18 +39,11 @@ Thumbs.db
 .vscode/settings.json
 .idea/
 
-# Local Netlify folder
-.netlify
-
-
-# QA Automated Regression Results dashboard — generated data + staged
-# reports (rebuilt by dashboard/build-data.cjs / deploy-dashboard.cjs from
-# local Test Reports/, not meant to live in git) and its local Netlify
-# site-link state, same reasoning as .netlify above.
+# Results page data, rebuilt by dashboard/build-data.cjs from local
+# Test Reports/ on every upload and copied to the shared OneDrive folder
+# (not meant to live in git).
 dashboard/public/data.json
 dashboard/public/history.json
-dashboard/public/reports/
-dashboard/.netlify-site.json
 
 ### Local-only saved JIRA Checker review runs (ticket content) — not part of repo history ###
 data/

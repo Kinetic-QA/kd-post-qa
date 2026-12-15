@@ -23,8 +23,7 @@ trusting it as-is for anything going into a tracker or Status field.
 Once that's on screen, you get two choices:
 
 - **Upload to OneDrive** — puts this run into the shared OneDrive folder the
-  QA Automated Regression page reads (Netlify is no longer used since
-  2026-12-04), the same steps the
+  QA Automated Regression page reads, the same steps the
   **"Done Today's test"** chat trigger runs (see `docs/AUTO-UPLOAD-SYSTEM.md`),
   just scoped to the one brand/date that just finished instead of scanning
   for everything tested today.
@@ -150,7 +149,8 @@ re-checking it themselves.
   chat-based "Done Today's test" trigger.
 - It does not require picking a GEO — it uploads every GEO of the run you
   reviewed.
-- It does not upload to Netlify any more, and it never uploads traces.
+- It never uploads traces.
+- It copies the reviewed run's Excel workbook to OneDrive's `Excel Reports/<date>/` folder too.
 
 ## If Review says "No test result data found"
 

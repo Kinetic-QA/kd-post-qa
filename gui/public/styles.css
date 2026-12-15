@@ -2302,3 +2302,9 @@ body.modal-open { overflow: hidden; }
   color: var(--text-secondary);
   overflow-wrap: anywhere;
 }
+
+/* OneDrive Storage (Dashboard) */
+.storage-rule, .storage-note { margin: 8px 0; font-size: 13px; }
+.storage-error { color: #c0392b; }
+.storage-btn { width: auto; margin-top: 8px; }
+.storage-table { margin-top: 12px; }

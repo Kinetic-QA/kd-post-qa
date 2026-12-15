@@ -1,5 +1,5 @@
 import { test, expect } from '../../helpers/stealth-fixtures';
-import { dismissCampaignPopup, setupCampaignPopupWatcher, assertNoSiteError, navigateToBlogViaSidebar } from '../../helpers/common';
+import { dismissCampaignPopup, setupCampaignPopupWatcher, assertNoSiteError, navigateToBlogViaSidebar, MENU_OPEN_SELECTOR, MENU_CLOSE_SELECTOR } from '../../helpers/common';
 import { currentGeoFeatures } from '../../helpers/geo-features';
 import { currentLocaleStrings } from '../../helpers/locale-strings';
 
@@ -23,7 +23,7 @@ import { currentLocaleStrings } from '../../helpers/locale-strings';
 // instead of any link inside it. Same root cause fixed in
 // sidebar-navigation.spec.ts 2026-08-04 — see that file's comment.
 const SIDEBAR = ':is([class*="MainMenu_main-menu"], #top-nav)';
-const HAMBURGER = '[class*="hamburger"], #menu-X';
+const HAMBURGER = MENU_OPEN_SELECTOR;
 
 test.describe('P3 - Blog Sidebar', () => {
 
@@ -158,7 +158,7 @@ test.describe('P3 - Blog Sidebar', () => {
       await page.evaluate((sel) => {
         const el = document.querySelector(sel);
         (el as HTMLElement | null)?.click();
-      }, HAMBURGER);
+      }, MENU_CLOSE_SELECTOR);
       await page.waitForTimeout(500);
       const display = await page.locator('[class*="Overlay_overlay"]')
         .evaluate(el => window.getComputedStyle(el).display).catch(() => 'none');

@@ -149,9 +149,7 @@ export async function resolveMobileAccountButton(
   if (await sidebarLocator.count() > 0 && await sidebarLocator.isVisible().catch(() => false)) {
     return sidebarLocator;
   }
-  await page.evaluate(() => {
-    (document.querySelector('[class*="hamburger" i], #menu-X') as HTMLElement | null)?.click();
-  });
+  await clickMenuToggle(page);
   await page.waitForTimeout(800);
   const sidebarBtn = page.locator('[class*="MainMenu_main-menu"], #top-nav').getByRole('button', { name: textMatcher }).first();
   if (await sidebarBtn.count() > 0) return sidebarBtn;
@@ -490,7 +488,95 @@ const SIDEBAR_SELECTOR = '[class*="MainMenu_main-menu"], #top-nav';
 // same value across repeated page loads — confirmed stable, not a random
 // per-session id). Purely additive: doesn't affect any brand that doesn't
 // have this exact id.
-const HAMBURGER_SELECTOR = '[class*="hamburger"], #menu-X';
+//
+// [class*="MenuToggle_open"] added 2026-12-09: Genting Casino (GC) ES replaced
+// its hamburger with <a role="button" aria-label="Open menu"
+// class="MenuToggle_toggle MenuToggle_open"> (and a separate "Close menu"
+// MenuToggle_close inside the open menu). No "hamburger" in the class any
+// more, so every spec that only looked for "hamburger" clicked nothing and the
+// side menu never opened (help, features, promotions, sidebar, blog all
+// failed with "element is outside of the viewport"). Passed on 2026-11-23.
+//
+// Use these two constants (or clickMenuToggle below) — never a hard-coded
+// hamburger selector in a spec.
+export const MENU_OPEN_SELECTOR = '[class*="hamburger" i], [class*="MenuToggle_open"], #menu-X';
+export const MENU_CLOSE_SELECTOR = '[class*="MenuToggle_close"], [class*="hamburger" i], #menu-X';
+const HAMBURGER_SELECTOR = MENU_OPEN_SELECTOR;
+
+/**
+ * Opens (or closes) the off-canvas side menu with a script click on its
+ * toggle — React needs a real click event, and the toggle can sit off-screen
+ * where Playwright's own click can't reach it. Brands with one hamburger that
+ * toggles both ways match the same element for open and close; brands with
+ * separate Open/Close buttons (GC ES's MenuToggle) get the right one.
+ */
+export async function clickMenuToggle(page: Page, action: 'open' | 'close' = 'open'): Promise<void> {
+  await page.evaluate((sel) => {
+    (document.querySelector(sel) as HTMLElement | null)?.click();
+  }, action === 'open' ? MENU_OPEN_SELECTOR : MENU_CLOSE_SELECTOR);
+}
+
+// Header hamburger as most brands have it (LMS uses #menu-X, GC ES uses
+// MenuToggle_open), then every other kind of menu toggle seen on some
+// brands' blog platforms.
+const HEADER_HAMBURGER = MENU_OPEN_SELECTOR;
+const ANY_MENU_TOGGLE =
+  'button[aria-label*="menu" i], button[aria-label*="hamburger" i], ' +
+  '[class*="hamburger" i], [class*="burger" i], ' +
+  '[class*="sidebar-toggle" i], [class*="SidebarToggle"], ' +
+  '[class*="menu-toggle" i], [class*="MenuToggle"], #menu-X';
+
+/**
+ * Finds the menu (hamburger) button a real visitor can see and tap.
+ *
+ * DESKTOP AND MOBILE HEADERS HAVE DIFFERENT LAYOUTS (all SON brands, every
+ * GEO): on desktop the menu button is the hamburger in the top header. On
+ * mobile that header hamburger is still in the page but CSS-hidden, and the
+ * real menu button is "Menu" in the sticky bottom bar ([class*="MobileFooter"],
+ * next to Search / Promotions / Play). Confirmed on MC ES blog 2026-07-29 and
+ * SC ES main site 2026-12-09, where WH-01 and BS-01 failed by checking the
+ * hidden header hamburger on mobile while the bottom-bar Menu worked fine.
+ *
+ * So never take the first hamburger match and expect it to be visible: use
+ * this. It waits up to `timeout` for the first of these to be visible, in
+ * order: (mobile only) the bottom-bar Menu button, the header hamburger, any
+ * other menu toggle. Returns null when none shows up: the caller decides
+ * whether that is a failure or a brand with no menu.
+ *
+ * The returned locator is pinned to that exact element (by position), not to
+ * "whatever is visible": on desktop the header hamburger stops counting as
+ * visible once the menu is open, and the same button must still be found to
+ * close it again.
+ */
+export async function findVisibleMenuButton(page: Page, isMobile: boolean, timeout = 10_000): Promise<Locator | null> {
+  const candidates = [
+    // GC's bottom bar is MobileMenu_menu (button "Menu"), not MobileFooter.
+    ...(isMobile ? [page.locator('[class*="MobileFooter"], [class*="MobileMenu_menu"]').getByRole('button', { name: /menu/i })] : []),
+    page.locator(HEADER_HAMBURGER),
+    page.locator(ANY_MENU_TOGGLE),
+  ];
+  const deadline = Date.now() + timeout;
+  do {
+    for (const c of candidates) {
+      const n = await c.count().catch(() => 0);
+      for (let i = 0; i < n; i++) {
+        if (await c.nth(i).isVisible().catch(() => false)) return c.nth(i);
+      }
+    }
+    await page.waitForTimeout(250);
+  } while (Date.now() < deadline);
+  return null;
+}
+
+/**
+ * Taps a menu button found by findVisibleMenuButton. A script click, not
+ * locator.click(): some brands keep the toggle off-canvas, where Playwright's
+ * own click can't reach it, but the element's click handler still runs (same
+ * reason sidebar-navigation.spec.ts clicks it this way).
+ */
+export async function tapMenuButton(button: Locator): Promise<void> {
+  await button.evaluate(el => (el as HTMLElement).click(), undefined, { timeout: 5_000 });
+}
 
 /**
  * Confirmed live: real visitors only ever reach the blog through the

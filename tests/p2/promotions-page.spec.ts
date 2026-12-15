@@ -1,5 +1,5 @@
 import { test, expect } from '../../helpers/stealth-fixtures';
-import { dismissCookieConsent, dismissCampaignPopup, setupCampaignPopupWatcher, siteUrl, assertNoSiteError } from '../../helpers/common';
+import { dismissCookieConsent, dismissCampaignPopup, setupCampaignPopupWatcher, siteUrl, assertNoSiteError, clickMenuToggle } from '../../helpers/common';
 import { currentGeoFeatures } from '../../helpers/geo-features';
 import { currentLocaleStrings } from '../../helpers/locale-strings';
 
@@ -215,9 +215,18 @@ test.describe('P2 - Promotions Page', () => {
       // container — see website-header.spec.ts Step 4 for why (a brand with
       // hasPromotionsIconInHeader: true can have its Promotions link live in
       // a sibling <nav> landmark, not inside <header role="banner">).
+      // Genting Casino (GC) ES 2026-12-09: the header has its own visible
+      // gift-icon "Promociones" link (plain <a>, no class) inside
+      // <header role="banner">, while the MainMenu_ match was the off-canvas
+      // side-menu copy. Prefer the link a visitor actually sees in the
+      // header; only fall back to the MainMenu_ one when the header has none.
+      const promoHref = promoPath!.replace(/\/$/, '');
+      const headerPromo = page.getByRole('banner').locator(`a[href*="${promoHref}"]`).filter({ visible: true }).first();
       const promoIcon = isMobile
-        ? page.locator(`[class*="MobileMenu_promos-but"] a[href*="${promoPath!.replace(/\/$/, '')}"]`).first()
-        : page.locator(`[class*="MainMenu_"] a[href*="${promoPath!.replace(/\/$/, '')}"]`).first();
+        ? page.locator(`[class*="MobileMenu_promos-but"] a[href*="${promoHref}"]`).first()
+        : (await headerPromo.count() > 0
+          ? headerPromo
+          : page.locator(`[class*="MainMenu_"] a[href*="${promoHref}"]`).first());
       // Confirmed live on Lord Ping UK, 2026-07-28 — see website-header.spec.ts
       // Step 4: this brand's mobile bottom nav has no promos-but icon at all,
       // even though desktop's header link is real. Genuine per-platform gap.
@@ -233,9 +242,7 @@ test.describe('P2 - Promotions Page', () => {
         return rect.width > 0 && rect.x > -10 && rect.x < window.innerWidth;
       }).catch(() => false);
       if (!isOnScreen) {
-        await page.evaluate(() => {
-          (document.querySelector('[class*="hamburger" i], #menu-X') as HTMLElement | null)?.click();
-        });
+        await clickMenuToggle(page);
         await page.waitForTimeout(800);
       }
       await promoIcon.click();

@@ -1,7 +1,7 @@
 // Staging copy of the QA Test Center - launcher. See docs/GUI-STAGING.md.
 //
 //   npm run staging:setup            one-time: create the staging copy next to the live folder
-//   npm run gui:staging              start the staging GUI (port 4949) - never posts to Slack/Netlify/Jira
+//   npm run gui:staging              start the staging GUI (port 4949) - never posts to Slack/OneDrive/Jira
 //                                    add  -- --demo  to enable the local demo tests
 //   npm run staging:status           where live and staging are, and what is safe to do next
 //   npm run staging:branch -- <name> [--new]   switch the staging copy to another branch
@@ -84,12 +84,12 @@ function setup() {
     console.log('OK: Linked node_modules to the live folder\'s install');
   }
 
-  // .env: copied once. Staging switches Slack/Netlify off in code, whatever is in it.
+  // .env: copied once. Staging switches Slack and the OneDrive upload off in code, whatever is in it.
   const env = path.join(staging, '.env');
   if (!fs.existsSync(env)) {
     if (fs.existsSync(path.join(live, '.env'))) {
       fs.copyFileSync(path.join(live, '.env'), env);
-      console.log('OK: Copied .env (staging still blocks Slack, Netlify and Jira writes)');
+      console.log('OK: Copied .env (staging still blocks Slack, the shared OneDrive folder and Jira writes)');
     } else {
       console.log('! The live folder has no .env - staging will start without API keys.');
     }
@@ -98,7 +98,7 @@ function setup() {
   // The marker is what makes a script run by hand from this folder refuse to
   // post anything. It is git-ignored, so it can never reach main.
   fs.writeFileSync(path.join(staging, '.staging'),
-    'This folder is the STAGING copy of the QA Test Center.\nDo not delete: it stops anything run from here posting to Slack, Netlify or Jira.\nSee docs/GUI-STAGING.md.\n');
+    'This folder is the STAGING copy of the QA Test Center.\nDo not delete: it stops anything run from here posting to Slack, the shared OneDrive folder or Jira.\nSee docs/GUI-STAGING.md.\n');
   console.log('OK: Wrote the .staging marker');
 
   console.log(`\nDone. Start it with:  npm run gui:staging\nOpen:                 http://localhost:${DEFAULT_STAGING_PORT}\n`);
@@ -123,7 +123,7 @@ async function start() {
   if (await portInUse(port)) fail(`Port ${port} is already in use - is the staging GUI already running?`);
 
   console.log(`\nSTAGING GUI - folder: ${staging}\n                 branch: ${branchOf(staging)}\n                 URL:    http://localhost:${port}`);
-  console.log('Slack: OFF   Netlify: OFF   Jira writes: ' + (allowJira ? 'ON (you asked for this - use a throwaway ticket!)' : 'OFF') + '   Demo tests: ' + (demo ? 'ON' : 'off') + '   Simulated raw key: ' + (simulate ? `"${simulate}" (planted into real AB registration runs)` : 'off') + '\n');
+  console.log('Slack: OFF   OneDrive: temp folder only   Jira writes: ' + (allowJira ? 'ON (you asked for this - use a throwaway ticket!)' : 'OFF') + '   Demo tests: ' + (demo ? 'ON' : 'off') + '   Simulated raw key: ' + (simulate ? `"${simulate}" (planted into real AB registration runs)` : 'off') + '\n');
 
   const env = {
     ...process.env,
@@ -135,7 +135,6 @@ async function start() {
     // Belt and braces: even if a code path were missed, there is nothing to post with.
     // (Set to empty, not deleted - dotenv never overrides a variable that already exists.)
     SLACK_WEBHOOK_URL: '',
-    NETLIFY_AUTH_TOKEN: '',
   };
   const child = spawn('npx ts-node gui/server.ts', { cwd: staging, env, stdio: 'inherit', shell: true });
   child.on('exit', code => process.exit(code ?? 0));

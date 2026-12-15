@@ -1,5 +1,5 @@
 import { test, expect } from '../../helpers/stealth-fixtures';
-import { dismissCookieConsent, dismissCampaignPopup, setupCampaignPopupWatcher, assertNoSiteError } from '../../helpers/common';
+import { dismissCookieConsent, dismissCampaignPopup, setupCampaignPopupWatcher, assertNoSiteError, MENU_OPEN_SELECTOR } from '../../helpers/common';
 import { currentGeoFeatures } from '../../helpers/geo-features';
 
 /**
@@ -12,7 +12,7 @@ import { currentGeoFeatures } from '../../helpers/geo-features';
  * it when open (no aria-expanded attribute, no <details> element).
  */
 
-const HAMBURGER = '[class*="hamburger"], #menu-X';
+const HAMBURGER = MENU_OPEN_SELECTOR;
 // Wrapped in :is() so `${SIDEBAR} a[...]` scopes to descendants of EITHER
 // alternative — a bare comma-joined selector only binds the trailing
 // combinator to the last branch, so on brands with no #top-nav (e.g.

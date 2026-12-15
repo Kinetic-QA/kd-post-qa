@@ -1,6 +1,6 @@
 import { test, expect } from '../../helpers/stealth-fixtures';
 import { dismissCookieConsent, dismissCampaignPopup, setupCampaignPopupWatcher } from '../../helpers/common';
-import { currentGeoFeatures } from '../../helpers/geo-features';
+import { currentGeoFeatures, bannerCategoryPagesFor } from '../../helpers/geo-features';
 
 /**
  * V1-BN-01: Banner (Visual)
@@ -115,19 +115,26 @@ function isNewBannerFormat(): boolean {
 // already uses, so this list stays correct across brands/GEOs rather than
 // being SC-UK-only. `path: null` means "not offered for this GEO" - skipped
 // with an annotation, not a failure.
+// Slingo's own game category addresses. Every brand/GEO whose categories
+// live elsewhere (LP ES: /tragaperras/, /juegos-casino/...) has its real
+// list in BANNER_CATEGORY_PAGES in helpers/geo-features.ts.
+const DEFAULT_CATEGORY_PAGES = [
+  { label: 'Slingo', path: 'slingo/' },
+  { label: 'Slots', path: 'slots/' },
+  { label: 'Jackpots', path: 'slots/jackpots/' },
+  { label: 'Daily Jackpots', path: 'slots/daily-jackpots/' },
+  { label: 'Bingo', path: 'bingo/' },
+  { label: 'Casino', path: 'casino/' },
+  { label: 'Roulette', path: 'casino/roulette/' },
+  { label: 'Blackjack', path: 'casino/blackjack/' },
+  { label: 'Other', path: 'casino/other/' },
+];
+
 function pagesToCheck(): { label: string; path: string | null }[] {
   const gf = currentGeoFeatures();
   return [
     { label: 'Home', path: '' },
-    { label: 'Slingo', path: 'slingo/' },
-    { label: 'Slots', path: 'slots/' },
-    { label: 'Jackpots', path: 'slots/jackpots/' },
-    { label: 'Daily Jackpots', path: 'slots/daily-jackpots/' },
-    { label: 'Bingo', path: 'bingo/' },
-    { label: 'Casino', path: 'casino/' },
-    { label: 'Roulette', path: 'casino/roulette/' },
-    { label: 'Blackjack', path: 'casino/blackjack/' },
-    { label: 'Other', path: 'casino/other/' },
+    ...(bannerCategoryPagesFor(currentBrand(), test.info().project.name.replace(/-mobile$/, '')) ?? DEFAULT_CATEGORY_PAGES),
     { label: 'Help', path: gf.helpPath ?? 'help/' },
     { label: 'Contact us', path: gf.contactPath ?? 'contact/' },
     { label: 'Privacy Policy', path: gf.privacyPath ?? 'privacy/' },
@@ -201,12 +208,44 @@ test.describe('Visual P1 - Banner', () => {
       try {
         await test.step(label, async () => {
         console.log(`  → ${label}`);
+        let notFound = '';
         await test.step('Navigate and dismiss popups', async () => {
-          await page.goto(path, { waitUntil: 'domcontentloaded' });
+          // One slow page load is not a broken banner: LP ES 2026-12-10 went
+          // flaky only because its first three pages took over 30s to load
+          // once. Wait once more, longer, before calling it a failure, and
+          // say so in the report.
+          let response;
+          try {
+            response = await page.goto(path, { waitUntil: 'domcontentloaded' });
+          } catch (e) {
+            if (!(e instanceof Error && e.name === 'TimeoutError')) throw e;
+            test.info().annotations.push({ type: 'slow-page-load', description: `${label}: the page took longer than 30 seconds to load, so it was opened once more with a 60-second wait.` });
+            response = await page.goto(path, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+          }
+          // Some brands' "page not found" page still shows the hero banner
+          // (confirmed LP ES 2026-12-10), so checking it would record a banner
+          // pass for a page that does not exist. Three ways a missing page
+          // shows up: a 404 answer (LP ES), a move to a "not-found" address
+          // (PSC), or being sent back to the home page.
+          const base = String(test.info().project.use.baseURL ?? page.url());
+          const asked = new URL(path, base).pathname;
+          const landed = new URL(page.url()).pathname;
+          const home = new URL(base).pathname;
+          if (response?.status() === 404) { notFound = 'it answers 404'; return; }
+          if (/not-found|\/404\b/i.test(landed)) { notFound = 'it moves to a "not found" page'; return; }
+          if (path !== '' && landed.toLowerCase() === home.toLowerCase() && asked.toLowerCase() !== home.toLowerCase()) { notFound = 'it sends visitors back to the home page'; return; }
           await page.waitForLoadState('domcontentloaded');
           await dismissCookieConsent(page);
           await dismissCampaignPopup(page);
         });
+        if (notFound) {
+          note = `page not found on this brand/GEO (${notFound})`;
+          test.info().annotations.push({
+            type: 'page-not-found',
+            description: `${label}: /${path} does not exist on this brand/GEO (${notFound}), so there is no banner to check. If the page lives at another address here, list it in BANNER_CATEGORY_PAGES in helpers/geo-features.ts (or the page's own path setting).`,
+          });
+          return;
+        }
 
         // One <section class="MainBanner_main-banner..."> per slide — NOT
         // one wrapper with N child slides (see header comment). This
@@ -390,15 +429,19 @@ test.describe('Visual P1 - Banner', () => {
           });
         }
         });
-        results.push({ label, status: note === 'no banner on this page' ? 'Skip' : 'Pass', note });
+        results.push({ label, status: note === 'no banner on this page' || note.startsWith('page not found') ? 'Skip' : 'Pass', note });
       } catch (e) {
-        failedPages.push(label);
+        // The reason goes into the final error too, so Review can tell a
+        // slow page load from a broken banner (LP ES 2026-12-10 only said
+        // "failed on 3 page(s)", and the cause was three slow page loads).
+        const reason = e instanceof Error ? e.message.split('\n')[0].replace(/^\w*Error:\s*/, '').slice(0, 120) : 'error';
+        failedPages.push(`${label} (${reason})`);
         results.push({ label, status: 'Fail', note: note || (e instanceof Error ? e.message.split('\n')[0].slice(0, 80) : 'error') });
       }
       }
 
       if (failedPages.length > 0) {
-        throw new Error(`Banner check failed on ${failedPages.length} page(s): ${failedPages.join(', ')}`);
+        throw new Error(`Banner check failed on ${failedPages.length} page(s): ${failedPages.join('; ')}`);
       }
     } finally {
       printSummary();

@@ -50,7 +50,7 @@ import { saveExportImages, buildPdfExport, buildExcelExport, VisualExportInput }
 dotenv.config();
 
 // STAGING copy (see helpers/staging.cjs, docs/GUI-STAGING.md): never posts to
-// Slack, never uploads to Netlify, never writes to Jira (the Jira client itself
+// Slack, never uploads to the shared OneDrive folder, never writes to Jira (the Jira client itself
 // refuses). The GUI shows a banner so nobody mistakes it for the live one.
 const { isStaging, jiraWritesAllowedInStaging, stagingBlockMessage } = require('../helpers/staging.cjs') as {
   isStaging: () => boolean;
@@ -299,10 +299,9 @@ function geosByBrand(): Record<string, string[]> {
 app.use(express.json({ limit: '50mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 app.use('/reports', express.static(path.join(process.cwd(), 'Test Reports')));
-// merge-reports.cjs's combined HTML report and excel-reporter.cjs's
-// EXCEL_REPORT_FILE workbook both write outside Test Reports/ (see their own
-// comments on why), so the combined-run flow's report/excel links need this
-// second static mount to actually be reachable in the browser.
+// excel-reporter.cjs's EXCEL_REPORT_FILE workbook is written outside Test
+// Reports/ (see its own comment on why), so the combined-run flow's Excel link
+// needs this second static mount to actually be reachable in the browser.
 app.use('/combined-reports', express.static(path.join(process.cwd(), 'combined-reports')));
 
 // Which git branch this copy is running — shown on the staging banner so it is
@@ -1232,7 +1231,7 @@ type BrandSummary = {
   knownIssueNote: string | null;
 };
 
-// Same file the Netlify overview's build-data.cjs reads — one shared source
+// Same file the OneDrive results page's build-data.cjs reads — one shared source
 // of truth, so confirming a brand's failure as a script issue (not a real
 // product bug) in one place calms the alarm in both places. Scoped to
 // appliesToDate: if that brand's latest run moves to a new date, the entry
@@ -1249,7 +1248,7 @@ function loadKnownIssues(): Record<string, { appliesToDate: string; note: string
 }
 
 // Each brand's OWN most-recent run only (not summed across every date it's
-// ever run) — mirrors the Netlify overview's Brands table: "how is this
+// ever run) — mirrors the results page's Brands table: "how is this
 // brand doing right now", not a growing pile of stale numbers from weeks of
 // reruns. A brand that hasn't been retested today still shows its last real
 // result instead of vanishing from the table.
@@ -1374,12 +1373,8 @@ function killProcessTree(proc: ReturnType<typeof spawn>): void {
 // excel-reporter.cjs appends each GEO as its own tab into the SAME
 // combined-reports/<brand>-<date>.xlsx workbook (see its append-mode
 // comment) instead of writing a separate file per GEO. Once the last GEO
-// finishes, merge-reports.cjs is spawned to fold every GEO's blob report
-// (playwright.config.ts writes one per GEO under the same
-// Test Reports/<brand>/_blob-reports/<date>/ root) into one real Playwright
-// HTML report — the exact same two-artifact "combined report" the CLI
-// VPN-switch workflow already produces, just wired up instead of typed by hand.
-type MultiState = 'awaiting-vpn' | 'running' | 'merging' | 'done' | 'stopped';
+// finishes, the GUI links each GEO's own Playwright report and the workbook.
+type MultiState = 'awaiting-vpn' | 'running' | 'done' | 'stopped';
 
 type MultiSession = {
   id: string;
@@ -1391,7 +1386,7 @@ type MultiSession = {
   dateStr: string;
   excelReportFile: string;
   // Exact report-<port> folder each GEO's run produced in THIS session, so
-  // /upload-to-netlify can publish those folders and not whichever report-*
+  // /upload can publish those folders and not whichever report-*
   // folder happens to be newest on disk (a later one-test re-run would be).
   reportFolders: Record<string, string>;
   index: number;
@@ -1545,54 +1540,27 @@ function runNextGeo(session: MultiSession): void {
   });
 }
 
+// No merged Playwright report any more (Reeve, 2026-12-09): the results page
+// shows the combined day from OneDrive, built from each country's own
+// results.json, so the end of a run links each country's own report instead.
 function finishMultiSession(session: MultiSession): void {
-  session.state = 'merging';
   const emit = (data: Record<string, unknown>) => sendSSE(session.res, data);
-  emit({ type: 'merging' });
-
-  const proc = spawn('node', ['merge-reports.cjs'], {
-    cwd: process.cwd(),
-    shell: true,
-    env: { ...process.env, TEST_BRAND: session.brand, TEST_DATE: session.dateStr },
-  });
-  session.proc = proc;
-
-  proc.stdout.on('data', chunk => emit({ type: 'log', text: chunk.toString() }));
-  proc.stderr.on('data', chunk => emit({ type: 'log', text: chunk.toString() }));
-
-  proc.on('close', async exitCode => {
-    session.proc = null;
-    if (session.stoppedByUser) {
-      emit({ type: 'stopped' });
-      notifySlack({
-        emoji: '⏹️',
-        title: `Test run stopped — ${session.brand}`,
-        color: 'stopped',
-        body: 'Stopped during report merge.',
-      });
-      session.res.end();
-      multiSessions.delete(session.id);
-      return;
-    }
-
-    const mergedIndex = path.join(
-      process.cwd(), 'Test Reports', session.brand, '_blob-reports', `${session.dateStr}-merged-html-report`, 'index.html'
-    );
-    const mergedReportUrl = fs.existsSync(mergedIndex)
-      ? `/reports/${session.brand}/_blob-reports/${session.dateStr}-merged-html-report/index.html`
-      : null;
+  void (async () => {
+    const reportUrls = session.geos
+      .filter(geo => session.reportFolders[geo])
+      .map(geo => ({ geo, url: `/reports/${session.brand}/${geo}/${session.dateStr}/${session.reportFolders[geo]}/index.html` }));
     const excelPath = path.join(process.cwd(), 'combined-reports', `${session.excelReportFile}.xlsx`);
     const excelUrl = fs.existsSync(excelPath) ? `/combined-reports/${session.excelReportFile}.xlsx` : null;
     const stats = await readExcelSummary(excelPath);
 
     session.state = 'done';
     // brand/dateStr included so the client can still call /review-run and
-    // /upload-to-netlify after this — the session itself is deleted right
+    // /upload after this — the session itself is deleted right
     // below, so those fields (plus excelReportFile/reportFolders, which pin
     // an upload to this exact run) won't be recoverable any other way once
     // this event has gone out.
     emit({
-      type: 'all-done', exitCode, mergedReportUrl, excelUrl,
+      type: 'all-done', reportUrls, excelUrl,
       brand: session.brand, dateStr: session.dateStr,
       excelReportFile: session.excelReportFile, reportFolders: session.reportFolders,
     });
@@ -1605,12 +1573,12 @@ function finishMultiSession(session: MultiSession): void {
     });
     session.res.end();
     multiSessions.delete(session.id);
-  });
+  })();
 }
 
-// ── Review + Upload-to-Netlify (Results panel) ─────────────────────────────
+// ── Review + Upload (Results panel) ────────────────────────────────────────
 // Added 2026-09-29 so reviewing a finished run's results and publishing them
-// to the QA Automated Regression Results Netlify site are GUI actions,
+// to the shared OneDrive folder the results page reads are GUI actions,
 // instead of asking Claude in chat to do both by hand every time (see
 // upload-todays-results.cjs's own header comment for the manual version of
 // step 2). Both take {brand, dateStr} in the POST body — the session itself
@@ -2067,13 +2035,39 @@ app.post('/triage-outcome', async (req, res) => {
 });
 
 // ── Review: AI verdict per failing/flaky check ───────────────────────────
+// Review has its own model, separate from Visual Check's MODEL: weighing the
+// run's evidence (is a "page not found" the site's fault or the test's?) is
+// a judgement call, so it runs on the current Sonnet at high effort, which
+// thinks before answering (thinking is on by default for this model). The
+// thinking is counted inside max_tokens, hence the generous fixed ceiling.
+// If the model declines for policy reasons, the API re-runs the request on
+// the previous Sonnet in the same call instead of returning nothing.
+const REVIEW_MODEL = 'claude-sonnet-5-5';
+
+async function askReviewModel(client: Anthropic, prompt: string): Promise<string> {
+  const reply = await client.beta.messages.create({
+    model: REVIEW_MODEL,
+    max_tokens: 16000,
+    output_config: { effort: 'high' },
+    betas: ['server-side-fallback-2026-06-01'],
+    fallbacks: [{ model: 'claude-sonnet-5' }],
+    messages: [{ role: 'user', content: prompt }],
+  });
+  if (reply.stop_reason === 'refusal') console.warn('[review-run] The review model declined this request.');
+  return reply.content
+    .filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === 'text')
+    .map(b => b.text)
+    .join('\n')
+    .trim();
+}
+
 // Shared by the main Review call and the one-off retry for any check whose
 // verdict came back missing, so both ask for exactly the same thing.
 const REVIEW_VERDICT_GUIDE = `For EACH of the following failing/flaky checks, decide whether it's more likely a REAL SITE ISSUE (a real problem with the actual website — broken content, missing page, wrong behavior, translation bug, etc.) or a SCRIPT ISSUE (a problem with the test code itself — wrong selector, timing/race condition, environment/VPN flakiness, outdated assumption about the page). Base this on the actual error message and source location given, not just the test name. Use "unclear" only when the error message genuinely gives no useful signal either way — it is not a safe default. An unknown environment is NOT a reason to leave a check out or to answer "unclear": give your best read and say what would settle it.
 
 FIRST look at "Page the test saw when it failed". If that page is not the page the test meant to check — a login or sign-in wall, a bot or security check, an access-denied or "blocked" page, an error or maintenance page — the real site was never tested, so it is neither a site issue nor a script issue: answer "blocked". Say what the page IS and who is stopping the test (for example "The site is behind a sign-in page, so the test could not get in"), and do NOT describe or list what is on that page (its headings, fields or buttons).
 
-Each check may also list "Evidence from the run": plain facts read from the test's recorded browser activity, its earlier results and a live re-check. Weigh them heavily, they matter more than the test's own wording, which is often vague. A page the test opened that the site answered with an error (HTTP 404 or 500), an address with an unfilled placeholder (such as ":gameSlug"), a check that passed in the previous run with no relevant test script file changed since, or a live re-check that still fails are each strong signs of a REAL SITE ISSUE. Evidence of no site errors, or a test script file for this very check that changed since the last pass, points toward a SCRIPT ISSUE. Quote the specifics (the page address, what the visitor sees) in your notes.
+Each check may also list "Evidence from the run": plain facts read from the test's recorded browser activity, its earlier results and a live re-check. Weigh them heavily, they matter more than the test's own wording, which is often vague. A page the test opened that the site answered with an error (HTTP 404 or 500), an address with an unfilled placeholder (such as ":gameSlug"), a check that passed in the previous run with no relevant test script file changed since, or a live re-check that still fails are each strong signs of a REAL SITE ISSUE. Evidence of no site errors, or a test script file for this very check that changed since the last pass, points toward a SCRIPT ISSUE. One exception overrides the "page not found" sign: when the evidence says the site's own home page does not link to the missing address, visitors never reach it, so the test is opening an address this brand does not use — that is a SCRIPT ISSUE, not a site issue; say which address and that the site's real pages live elsewhere. A "flaky" check (failed, then passed on its retry) whose only error is a page taking too long to load points to a slow moment or connection, not a broken site. Quote the specifics (the page address, what the visitor sees) in your notes.
 
 How to write your notes (they are read by QA teammates and managers, not developers): plain everyday English only. Describe what a person visiting the page would see wrong. NEVER write the words "true", "false" or "received", and never describe the test's own yes/no checks; say instead what the visitor would see (for example "Opening a game in a new tab shows a 'page not found' page"). NEVER mention selectors, CSS classes, element names, locators, timeouts, test code, frameworks or file names. Name the environment correctly from the "Environment" line of each check — say "the QA site" for a QA-site result and "the live site" for a live one, and never call a QA-site result live. If you are not sure it is a real site issue, say what would settle it in plain words.`;
 
@@ -2212,19 +2206,7 @@ Respond with ONLY a JSON object (no prose before or after it), in exactly this s
 }
 "verdicts" must have exactly one entry per failing/flaky check listed above, in the same order, matching "geo" and "title" exactly. Omit "verdicts" entirely (or leave it an empty array) only if there were none to classify.`;
 
-    const response = await client.messages.create({
-      model: MODEL,
-      // Room for a headline plus ~250 tokens per check; a fixed 1500 would cut
-      // the reply off (and drop every verdict) on a run with a dozen failures.
-      max_tokens: Math.min(4000, 600 + 250 * needsAttention.length),
-      messages: [{ role: 'user', content: prompt }],
-    });
-    const replyText = (r: Anthropic.Message) => r.content
-      .filter((b): b is Anthropic.TextBlock => b.type === 'text')
-      .map(b => b.text)
-      .join('\n')
-      .trim();
-    const raw = replyText(response);
+    const raw = await askReviewModel(client, prompt);
 
     // Not parseable at all: show the raw text as the headline rather than
     // failing the whole review; every check is then picked up by the retry below.
@@ -2277,19 +2259,15 @@ Respond with ONLY a JSON object (no prose before or after it), in exactly this s
     if (missing.length > 0) {
       console.warn(`[review-run] ${missing.length} of ${needsAttention.length} check(s) came back without a verdict — retrying once. Start of the first reply: ${raw.slice(0, 500)}`);
       try {
-        const retry = await client.messages.create({
-          model: MODEL,
-          max_tokens: Math.min(4000, 400 + 250 * missing.length),
-          messages: [{ role: 'user', content: `You are triaging failed QA checks for the brand "${brand}", run on ${dateStr}.
+        const retryText = await askReviewModel(client, `You are triaging failed QA checks for the brand "${brand}", run on ${dateStr}.
 
 ${REVIEW_VERDICT_GUIDE}
 
 ${describeChecks(brand, missing, facts)}
 
 Respond with ONLY a JSON object (no prose before or after it), in exactly this shape, with one entry per check above, in the same order, matching "geo" and "title" exactly:
-{ "verdicts": [ { "geo": "...", "title": "...", "classification": "likely_site_issue" | "likely_script_issue" | "blocked" | "unclear", "plainSummary": "ONE short plain-English sentence saying what is wrong on the page from a visitor's point of view. No technical terms.", "reasoning": "ONE short plain-English sentence (about 25 words at most) on why you think it is a site issue or a test problem" } ] }` }],
-        });
-        const retried = extractJsonObject(replyText(retry));
+{ "verdicts": [ { "geo": "...", "title": "...", "classification": "likely_site_issue" | "likely_script_issue" | "blocked" | "unclear", "plainSummary": "ONE short plain-English sentence saying what is wrong on the page from a visitor's point of view. No technical terms.", "reasoning": "ONE short plain-English sentence (about 25 words at most) on why you think it is a site issue or a test problem" } ] }`);
+        const retried = extractJsonObject(retryText);
         assign(missing, Array.isArray(retried?.verdicts) ? retried.verdicts : []);
       } catch (retryErr) {
         console.warn(`[review-run] Retry failed: ${(retryErr as Error).message}`);
@@ -2331,8 +2309,7 @@ function runNodeScript(scriptArgs: string[], extraEnv: Record<string, string> = 
 }
 
 // Upload = the shared OneDrive folder the QA Automated Regression page reads
-// (helpers/onedrive-upload.cjs). Netlify is no longer uploaded to (Reeve,
-// 2026-12-04); the old Netlify site stays online with its history. In
+// (helpers/onedrive-upload.cjs). In
 // STAGING the files go to a throwaway local folder instead. Only when the
 // upload finished are passed/skipped tests' traces cleared (in STAGING it
 // only reports what it would clear).
@@ -2362,7 +2339,9 @@ app.post('/upload', async (req, res) => {
   }
   for (const [geo, folder] of Object.entries(rawFolders as Record<string, string>)) pinnedFolders[geo] = String(folder);
 
-  const build = await runNodeScript(['dashboard/build-data.cjs'], { PINNED_RUN_FILE: excelReportFile });
+  // Every run keeps its own entry (2026-12-10), so the snapshot needs no pin;
+  // the upload below pins the files to the reviewed run.
+  const build = await runNodeScript(['dashboard/build-data.cjs']);
   if (build.code !== 0) {
     res.status(500).json({ error: 'dashboard/build-data.cjs failed.', output: build.output });
     return;
@@ -2372,6 +2351,7 @@ app.post('/upload', async (req, res) => {
   // otherwise freeze the whole GUI. brand/dateStr were validated above.
   const oneDrive = await runNodeScript(['helpers/onedrive-upload.cjs', '--brand', brand, '--date', dateStr], {
     PINNED_REPORT_FOLDERS: JSON.stringify(pinnedFolders),
+    EXCEL_REPORT_FILE: excelReportFile,
   });
   const notes = oneDrive.output.split(/\r?\n/).filter(Boolean);
   if (oneDrive.code !== 0) {
@@ -2406,12 +2386,85 @@ app.post('/upload', async (req, res) => {
   notes.push(...prune.output.split(/\r?\n/).filter(Boolean));
   if (prune.code !== 0) notes.push('Uploaded fine, but old traces could not be cleared.');
 
+  // Older days of this brand that are now safely in OneDrive leave this
+  // computer; the newest 3 runs per country stay for Review and Earlier Runs, and so does
+  // any run whose only screenshots and recordings are on this computer
+  // (Reeve, 2026-12-08). Days not in OneDrive are kept and listed.
+  const local = await runNodeScript(['scripts/prune-local-runs.cjs', '--brand', brand, ...(IS_STAGING ? ['--dry-run'] : [])]);
+  notes.push(...local.output.split(/\r?\n/).filter(Boolean));
+  if (local.code !== 0) notes.push('Uploaded fine, but older runs could not be cleared from this computer.');
+
   res.json({
     success: true,
     scopeNote,
     notes,
     output: notes.join('\n'),
   });
+});
+
+// Storage clean-up for the shared OneDrive folder (Reeve, 2026-12-08): lists
+// runs whose screenshots and videos are past the agreed rule (older than 90
+// days AND not among the newest 3 runs per brand + country AND not pinned with
+// keep.txt / .keep), and the "Safe to delete" button removes those pictures and videos.
+// report.json / data.json always stay. In STAGING this works on the staging
+// copy's own throwaway folder, never the shared one.
+type RetentionRun = { brand: string; date: string; geo: string; run: string | null; age: number; keepReasons: string[]; media: { path: string; bytes: number }[] };
+const { planRetention, applyRetention } = require('../scripts/retention-cleanup.cjs') as {
+  planRetention: (dataDir: string, opts: { today: string }) => { runs: RetentionRun[]; ignored: string[] };
+  applyRetention: (plan: { runs: RetentionRun[] }) => { files: number; bytes: number; failed: string[] };
+};
+const { oneDriveDataDir } = require('../helpers/onedrive-upload.cjs') as { oneDriveDataDir: () => { dir: string; staging: boolean } };
+
+// One run per run folder since 2026-12-10, so a run's key includes its folder.
+const retentionKey = (r: RetentionRun) => `${r.brand}/${r.date}/${r.geo}${r.run ? `/${r.run}` : ''}`;
+
+function storagePlan() {
+  const { dir, staging } = oneDriveDataDir();
+  const plan = planRetention(dir, { today: localDateToken() });
+  const toClean = plan.runs.filter(r => r.media.length > 0);
+  return { dir, staging, plan, toClean };
+}
+
+app.get('/storage', (_req, res) => {
+  try {
+    const { dir, staging, plan, toClean } = storagePlan();
+    res.json({
+      folder: dir,
+      staging,
+      totalRuns: plan.runs.length,
+      pinned: plan.runs.filter(r => r.keepReasons.some(k => k.startsWith('pinned'))).map(r => `${r.brand} ${r.geo} ${r.date}${r.run ? ` ${r.run}` : ''}`),
+      toClean: toClean.map(r => ({
+        key: retentionKey(r), brand: r.brand, geo: r.geo, date: r.date, run: r.run, age: r.age,
+        files: r.media.length, bytes: r.media.reduce((n, m) => n + m.bytes, 0),
+      })),
+    });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+app.post('/storage/clean', (req, res) => {
+  // Only runs the person saw in the list AND that are still past the rule
+  // right now are touched (the list is worked out again here, never trusted).
+  const keys = Array.isArray(req.body?.keys) ? new Set((req.body.keys as unknown[]).map(String)) : null;
+  if (!keys || keys.size === 0) {
+    res.status(400).json({ error: 'No runs were chosen. Nothing was deleted.' });
+    return;
+  }
+  try {
+    const { staging, toClean } = storagePlan();
+    const chosen = toClean.filter(r => keys.has(retentionKey(r)));
+    const done = applyRetention({ runs: chosen });
+    res.json({
+      staging,
+      runs: chosen.length,
+      files: done.files,
+      bytes: done.bytes,
+      failed: done.failed,
+    });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
 });
 
 // Recent finished runs, rebuilt from what is on disk. The Review / Upload

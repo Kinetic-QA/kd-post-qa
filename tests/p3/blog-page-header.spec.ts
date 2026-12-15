@@ -1,5 +1,5 @@
 import { test, expect } from '../../helpers/stealth-fixtures';
-import { dismissCookieConsent, dismissCampaignPopup, setupCampaignPopupWatcher, siteUrl, assertNoSiteError, navigateToBlogViaSidebar } from '../../helpers/common';
+import { dismissCookieConsent, dismissCampaignPopup, setupCampaignPopupWatcher, siteUrl, assertNoSiteError, navigateToBlogViaSidebar, clickMenuToggle, MENU_OPEN_SELECTOR } from '../../helpers/common';
 import { currentGeoFeatures } from '../../helpers/geo-features';
 import { currentLocaleStrings } from '../../helpers/locale-strings';
 
@@ -75,9 +75,7 @@ test.describe('P3 - Blog Page Header', () => {
     async function openMobileMenuIfNeeded() {
       if (!isMobile) return;
       if (await isMobileMenuOnScreen()) return;
-      await page.evaluate(() => {
-        (document.querySelector('[class*="hamburger" i], #menu-X') as HTMLElement | null)?.click();
-      });
+      await clickMenuToggle(page);
       await page.waitForTimeout(800);
     }
 
@@ -250,8 +248,8 @@ test.describe('P3 - Blog Page Header', () => {
       // site) inside the blog's own MobileFooter bottom nav, alongside
       // Buscar/Entra al casino.
       const hamburger = isMobile
-        ? page.locator('[class*="MobileFooter"]').getByRole('button', { name: /menu/i }).first()
-        : page.locator('[class*="hamburger" i], #menu-X').first();
+        ? page.locator('[class*="MobileFooter"], [class*="MobileMenu_menu"]').getByRole('button', { name: /menu/i }).first()
+        : page.locator(MENU_OPEN_SELECTOR).first();
       // Confirmed live on Simba Games (SG) UK 2026-08-04: hasSidebarMenu
       // describes the MAIN site, but this brand's blog runs on a
       // genuinely separate platform with no hamburger/sidebar of its own

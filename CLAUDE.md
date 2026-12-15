@@ -57,7 +57,7 @@ When the user says **"Done Today's test"** (or a clear variant of it), automatic
 
 1. Run `node upload-todays-results.cjs` (or `npm run upload-results`) from the repo root.
 2. This script auto-detects which brand(s) actually have a `Test Reports/<brand>/<geo>/<today's date>/` folder — i.e. whatever was actually run in the GUI today — rebuilds the dashboard's data snapshot (`data.json`), then for each brand writes every GEO's `report.json`, screenshots, recordings and GIFs to `Data/<BRAND>/<date>/<GEO>/` in the OneDrive folder set by `ONEDRIVE_QA_DIR` in `.env`, plus the combined day report and `Data/data.json`. Once a brand's upload succeeds, the traces of its passed/skipped tests are removed locally (failed/flaky keep theirs).
-3. Report back to the user which brand(s) were uploaded, where, and how much trace space was freed. Netlify is no longer uploaded to (2026-12-04).
+3. Report back to the user which brand(s) were uploaded, where, and how much trace space was freed.
 4. If the script reports no brands found for today's date, tell the user rather than silently doing nothing — it likely means the run used a different date, or hasn't finished writing its report yet. If it says `ONEDRIVE_QA_DIR` is missing, tell the user to add it to `.env`.
 
 See `docs/AUTO-UPLOAD-SYSTEM.md` for full detail on how this works.
