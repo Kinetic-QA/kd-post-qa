@@ -2,6 +2,8 @@ import Anthropic from '@anthropic-ai/sdk';
 import { SUPPORTED_TEST_TYPES } from './test-runner';
 import { getConfluencePageText, getConfluencePageChildren } from './confluence-client';
 import { standingRulesForInterpreter } from './standing-rules';
+import { getQAUrl, getLiveUrl } from '../helpers/brand-urls';
+import { confluenceLiveUrl } from './confluence-brand-urls';
 
 const MODEL = 'claude-sonnet-4-6';
 
@@ -197,6 +199,98 @@ export interface InterpretedTicket {
   // — a ticket touching more than one distinct behaviour gets more than one
   // case rather than one case with a list. See DraftedTestCase comment.
   testCases: DraftedTestCase[];
+  // Only when the reviewer's answers were interpreted (agent mode): what each answer
+  // changed, and which sources the agent read to decide. Shown on the page.
+  answerNotes?: AnswerNote[];
+  toolTrace?: string[];
+}
+
+export interface ReviewerAnswer { question: string; answer: string }
+export interface AnswerNote { question: string; answer: string; effect: string }
+
+// ── Agent mode: interpreting the reviewer's answers ──────────────────────────
+// The reviewer's answers are not just pasted into the prompt. The model works as an
+// agent: it may call the read-only tools below (a fixed list of Confluence standards,
+// and the brand/market address lookup) to check an answer before relying on it, then
+// returns the same JSON as the single call plus "answerNotes". It has NO tool that
+// writes to Jira, posts anything, runs a test or fetches an arbitrary address.
+const AGENT_PAGES: Record<string, { id: string; title: string }> = {
+  'brands-geo-mapping': { id: '281870363', title: 'Kinetic Digital — Brands & GEO Mapping' },
+  'standing-rules': { id: STANDING_RULES_PAGE_ID, title: 'QA Lessons — Standing Rules' },
+  'reporting-protocol': { id: '281935875', title: 'QA Reporting Protocols & Guidelines 2026' },
+  'bug-ticket-standard': { id: '291209218', title: 'Bug Ticket Standard' },
+  'role-conventions': { id: '281739267', title: 'QA Role & Working Conventions' },
+  'intake-workflow': { id: '298385411', title: 'QA Test Intake Workflow (draft)' },
+  'post-check-standard': { id: '288980995', title: 'Post-Check Standard' },
+  'test-case-standard': { id: TEST_CASE_STANDARD_PAGE_ID, title: 'Test Case Standard' },
+  'verification-techniques': { id: VERIFICATION_TECHNIQUES_PAGE_ID, title: 'Verification Techniques' },
+};
+const AGENT_MAX_TURNS = 6;
+const AGENT_PAGE_CHARS = 14000;
+
+const AGENT_TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'read_confluence_page',
+    description: 'Read one of the team\'s QA standards from Confluence (always the current version). Use it to check what a standard says before relying on a reviewer\'s answer.',
+    input_schema: { type: 'object', properties: { page: { type: 'string', enum: Object.keys(AGENT_PAGES) } }, required: ['page'] },
+  },
+  {
+    name: 'lookup_site_url',
+    description: 'Look up the recorded site address for a brand code and market. "live" reads the fixed list and then the Confluence Brands & GEO Mapping page; "qa" reads the fixed list. Returns null when none is recorded.',
+    input_schema: {
+      type: 'object',
+      properties: { brand: { type: 'string', description: 'Brand code, e.g. GC, SNG, MC' }, geo: { type: 'string', description: 'Market code, e.g. UK, IE, ON' }, environment: { type: 'string', enum: ['qa', 'live'] } },
+      required: ['brand', 'geo', 'environment'],
+    },
+  },
+];
+
+async function runAgentTool(name: string, input: unknown): Promise<{ text: string; label: string }> {
+  const args = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+  if (name === 'read_confluence_page') {
+    const page = AGENT_PAGES[String(args.page)];
+    if (!page) return { text: 'Unknown page. Use one of: ' + Object.keys(AGENT_PAGES).join(', '), label: 'Tried an unknown Confluence page' };
+    const text = await getConfluencePageText(page.id, 0, AGENT_PAGE_CHARS);
+    return { text: text ?? 'The page could not be read.', label: `Read Confluence: ${page.title}` };
+  }
+  if (name === 'lookup_site_url') {
+    const brand = String(args.brand ?? '').trim();
+    const geo = String(args.geo ?? '').trim();
+    const live = args.environment === 'live';
+    const url = live ? (getLiveUrl(brand, geo) ?? await confluenceLiveUrl(brand, geo)) : getQAUrl(brand, geo);
+    return { text: JSON.stringify({ brand, geo, environment: live ? 'live' : 'qa', url }), label: `Looked up the ${live ? 'live' : 'QA'} address for ${brand} ${geo}` };
+  }
+  return { text: 'Unknown tool.', label: `Tried an unknown tool: ${name}` };
+}
+
+// Runs the model with the tools until it answers (or runs out of turns). Returns the
+// final text and the list of what it read.
+async function runInterpretationAgent(
+  client: Anthropic, system: string, userText: string,
+): Promise<{ raw: string; trace: string[] }> {
+  const messages: Anthropic.MessageParam[] = [{ role: 'user', content: userText }];
+  const trace: string[] = [];
+  for (let turn = 0; turn < AGENT_MAX_TURNS; turn++) {
+    const last = turn === AGENT_MAX_TURNS - 1;
+    const response = await client.messages.create({
+      model: MODEL, max_tokens: 6000, system, messages,
+      // On the final turn no tool is offered, so the model has to answer.
+      ...(last ? {} : { tools: AGENT_TOOLS }),
+    });
+    const uses = response.content.filter((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use');
+    if (response.stop_reason !== 'tool_use' || uses.length === 0) {
+      const raw = response.content.filter(b => b.type === 'text').map(b => (b as Anthropic.TextBlock).text).join('').trim();
+      return { raw, trace };
+    }
+    messages.push({ role: 'assistant', content: response.content });
+    const results = await Promise.all(uses.map(async u => {
+      const r = await runAgentTool(u.name, u.input).catch(e => ({ text: `The tool failed: ${e instanceof Error ? e.message : String(e)}`, label: `A lookup failed (${u.name})` }));
+      trace.push(r.label);
+      return { type: 'tool_result' as const, tool_use_id: u.id, content: r.text };
+    }));
+    messages.push({ role: 'user', content: results });
+  }
+  return { raw: '', trace };
 }
 
 export async function interpretTicket(
@@ -204,6 +298,7 @@ export async function interpretTicket(
   description: string,
   hasImageAttachment = false,
   ticketKey = '',
+  reviewerAnswers: ReviewerAnswer[] = [],
 ): Promise<InterpretedTicket | null> {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) {
@@ -308,15 +403,34 @@ Example for a GA ticket with title "[SNG AB] Google Analytics tag" (ticket SNG-1
         `\n\n---\n${s.title} (live from the team's Confluence knowledge base — pulled in because it looked relevant to this specific ticket):\n${s.text}`
       ).join('');
 
+  const agentMode = reviewerAnswers.length > 0;
+  const agentPrompt = agentMode ? `
+
+---
+AGENT MODE. The QA reviewer has answered questions the checker could not settle by itself (they are listed after the ticket). You may call the tools to check an answer against the team's standards before you rely on it:
+- Read each answer as an instruction about how to check THIS ticket. Decide what it changes: the scope pages, the "checkItems", the test type, the "params" (for example a market), or the baseline. Answers take priority over the ticket text where they conflict, unless an answer contradicts a Standing Rule or the Brands & GEO Mapping page; then say so in that answer's "effect" and follow the standard.
+- If an answer names a market or an address, check it with lookup_site_url or the Brands & GEO Mapping page. Never invent an address, a market or a page.
+- Look up the address for the environment this ticket is checked on: the live address for a post-check (status Approved or Production QA), the QA address only for a pre-check. Do not look up an address the check will not use.
+- Use as few tool calls as you need.
+Add one more field to the JSON: "answerNotes": an array with one entry per reviewer answer, in order: {"question": string, "answer": string, "effect": string}. "effect" is one plain sentence in everyday words saying exactly what that answer changed in your reading of the ticket, or "No change" with the reason.` : '';
+  const userText = `Ticket title: ${summary}\n\nDescription:\n${description}`
+    + (agentMode ? `\n\nThe QA reviewer's answers for THIS check:\n${reviewerAnswers.map((a, i) => `${i + 1}. Question: ${a.question}\n   Answer: ${a.answer}`).join('\n')}` : '');
+
   let raw: string;
+  let toolTrace: string[] = [];
   try {
+    if (agentMode) {
+      const run = await runInterpretationAgent(client, systemPrompt + agentPrompt, userText);
+      raw = run.raw;
+      toolTrace = run.trace;
+    } else {
     const response = await client.messages.create({
       model: MODEL,
       max_tokens: 5000,
       system: systemPrompt,
       messages: [{
         role: 'user',
-        content: `Ticket title: ${summary}\n\nDescription:\n${description}`,
+        content: userText,
       }],
     });
 
@@ -325,6 +439,7 @@ Example for a GA ticket with title "[SNG AB] Google Analytics tag" (ticket SNG-1
       .map(b => (b as Anthropic.TextBlock).text)
       .join('')
       .trim();
+    }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.warn(`      [WARN] AI interpreter API call failed: ${msg}`);
@@ -356,13 +471,14 @@ Example for a GA ticket with title "[SNG AB] Google Analytics tag" (ticket SNG-1
     const validKinds: VisualCheckKind[] = ['asset-vs-site', 'site-vs-site', 'none'];
     const visualCheckKind: VisualCheckKind = validKinds.includes(parsed.visualCheckKind) ? parsed.visualCheckKind : 'none';
     const testCases = normalizeTestCases(parsed.testCases, ticketNumber);
+    const agentExtra = agentMode ? { answerNotes: normalizeAnswerNotes(parsed.answerNotes, reviewerAnswers), toolTrace } : {};
 
     // A "none"/unmatched testType doesn't mean the interpretation failed —
     // checkItems and params (especially GEO) are still real and useful, e.g.
     // to offer an AI-vision check instead of a Playwright spec. Only an
     // actual API/parse failure (above) returns null.
     if (!testType || testType === 'none') {
-      return { testType: null, checkItems, evidencePlan, scopePages, confidence, params, visualCheckKind, testCases };
+      return { testType: null, checkItems, evidencePlan, scopePages, confidence, params, visualCheckKind, testCases, ...agentExtra };
     }
 
     const matched =
@@ -370,13 +486,24 @@ Example for a GA ticket with title "[SNG AB] Google Analytics tag" (ticket SNG-1
       SUPPORTED_TEST_TYPES.find(t => testType.includes(t) || t.includes(testType)) ??
       null;
 
-    if (!matched) return { testType: null, checkItems, evidencePlan, scopePages, confidence, params, visualCheckKind, testCases };
+    if (!matched) return { testType: null, checkItems, evidencePlan, scopePages, confidence, params, visualCheckKind, testCases, ...agentExtra };
 
-    return { testType: matched, checkItems, evidencePlan, scopePages, confidence, params, visualCheckKind, testCases };
+    return { testType: matched, checkItems, evidencePlan, scopePages, confidence, params, visualCheckKind, testCases, ...agentExtra };
   } catch {
     console.warn('      [WARN] AI interpreter returned malformed JSON — skipping.');
     return null;
   }
+}
+
+// One note per reviewer answer, in order. If the model skipped or garbled one, that
+// answer still appears, saying no effect was reported - never silently dropped.
+function normalizeAnswerNotes(raw: unknown, answers: ReviewerAnswer[]): AnswerNote[] {
+  const list = Array.isArray(raw) ? raw : [];
+  return answers.map((a, i) => {
+    const r = list[i] && typeof list[i] === 'object' ? list[i] as Record<string, unknown> : {};
+    const effect = typeof r.effect === 'string' && r.effect.trim() ? r.effect.trim() : 'The interpreter did not say what this answer changed.';
+    return { question: a.question, answer: a.answer, effect };
+  });
 }
 
 // Claude occasionally omits a field or gets a shape slightly wrong even

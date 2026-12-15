@@ -153,6 +153,19 @@
     return null;
   }
 
+  // All the questions are answered together. Returns what is still missing (by
+  // decision id) and which ones the person chose to leave unresolved, so the page
+  // can point at each one and ask once more before it starts the check.
+  function checkAllAnswers(decisions) {
+    var missing = {}, unresolved = [];
+    (decisions || []).forEach(function (d) {
+      var problem = validateAnswer(d.choice, d.text);
+      if (problem) missing[d.id] = problem;
+      else if (d.choice === 'unresolved') unresolved.push(d.id);
+    });
+    return { missing: missing, missingCount: Object.keys(missing).length, unresolved: unresolved, ok: Object.keys(missing).length === 0 };
+  }
+
   function answerValue(choice, text) {
     if (choice === 'unresolved') return 'Clarification still required';
     if (choice === 'custom') return String(text || '').trim();
@@ -177,18 +190,14 @@
     return { canPost: reasons.length === 0, reasons: reasons };
   }
 
-  // Plain factual lines for the comment's Remarks — what the person confirmed.
-  // Third person, and never an instruction to a developer.
-  function remarksFromDecisions(decisions, who) {
+  // Remarks hold ONLY what matters to anyone reading the ticket: a market that
+  // was deliberately not checked, in the standard's own words (Standing Rules #31).
+  // Answers that merely steered the check are not recorded.
+  function remarksFromDecisions(decisions) {
     var out = [];
     (decisions || []).forEach(function (d) {
       if (!d.answer || d.unresolved) return;
-      var by = who || 'The QA PIC';
-      if (d.id === 'platform-unchecked') out.push(by + ' recorded for the platform check: ' + d.answer + '.');
-      else if (d.id === 'market-not-recorded' && d.notCheckedRemark && /^do not check/i.test(String(d.answer))) out.push(d.notCheckedRemark);
-      else if (d.id === 'market-not-recorded') out.push(by + ' recorded for the market that is not on the recorded list: ' + d.answer + '.');
-      else if (d.id === 'destination-conflict') out.push('The description and the latest comment gave different links; ' + by + ' confirmed this check: ' + d.answer + '.');
-      else out.push(by + ' confirmed for this check: ' + d.answer + '.');
+      if (d.id === 'market-not-recorded' && d.notCheckedRemark && /^do not check/i.test(String(d.answer))) out.push(d.notCheckedRemark);
     });
     return out;
   }
@@ -207,7 +216,6 @@
     ['refs', 'Check target URL and references'],
     ['vpn', 'Confirm VPN / GEO location'],
     ['status', 'Confirm ticket status'],
-    ['questions', 'Check for open questions'],
     ['run', 'Run the automated check'],
   ];
 
@@ -233,9 +241,19 @@
     var pages = (ticket && ticket.scopePages) || [];
     if (!pages.length) scopeItems.push({ label: 'Scope', level: 'warn', detail: 'No page or section was named — confirm what should be checked.' });
     var refItems = pick(/(URL available|^Reference available)/);
+    // The server read the description AND the comments (the team's own earlier
+    // check comments excluded); say so, so the row shows what was actually read.
+    var comments = ((ticket && ticket.priorComments) || []).length;
+    var read = 'Read the description' + (comments ? ' and ' + comments + ' comment' + (comments === 1 ? '' : 's') : '') + '. ';
+    var urls = (ticket && ticket.ticketUrls) || [];
+    var refsOk = urls.length
+      ? 'Sample link' + (urls.length === 1 ? '' : 's') + ' found on the ticket: ' + urls.slice(0, 3).join(', ') + (urls.length > 3 ? ' (+' + (urls.length - 3) + ' more)' : '')
+      : 'Target URL and reference are provided.';
+    var scope = worstOf(scopeItems, 'Brand, GEO and scope are specified.');
+    scope.detail = read + scope.detail;
     return {
-      scope: worstOf(scopeItems, 'Brand, GEO and scope are specified.'),
-      refs: worstOf(refItems, 'Target URL and reference are provided.'),
+      scope: scope,
+      refs: worstOf(refItems, refsOk),
     };
   }
 
@@ -251,6 +269,17 @@
     if (n.problem) parts.push(n.problem + (n.problem === 1 ? ' problem' : ' problems'));
     var checking = rows.filter(function (r) { return r.state === 'checking'; })[0];
     var finished = Boolean(opts.done);
+    if (opts.waiting) {
+      // The preparatory rows are done; the automated check has not started and
+      // will not until every question below is answered and submitted.
+      return {
+        processed: processed, total: rows.length, percent: rows.length ? Math.round(processed / rows.length * 100) : 0,
+        count: processed + ' of ' + rows.length + ' checks processed' + (parts.length ? ' · ' + parts.join(' · ') : ''),
+        current: 'Waiting for your decisions — answer the questions below',
+        footer: 'Automated check not started · comment not posted',
+        needsDecision: false,
+      };
+    }
     return {
       processed: processed,
       total: rows.length,
@@ -277,6 +306,7 @@
     buildFindings: buildFindings,
     mergeFindings: mergeFindings,
     validateAnswer: validateAnswer,
+    checkAllAnswers: checkAllAnswers,
     answerValue: answerValue,
     evaluateGate: evaluateGate,
     remarksFromDecisions: remarksFromDecisions,

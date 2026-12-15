@@ -13,9 +13,33 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- **A ticket that lists several markets can now be checked in one go.** The Review page shows tick boxes for the markets (for example UK, IE, ROW, ES). Each ticked market is checked one after another and a single comment is posted at the end that names every market, tags each finding with its market, and fails if any market fails. This works for both page checks and image comparisons.
+- **The check now pauses between markets so you can switch your VPN.** Before each market after the first it stops and says "Switch your VPN to IE", with buttons to check the VPN again, continue, or skip that market. After you press "I switched it" the checker also waits for your internet address to change (like the main test runner does) and warns if it has not, so a VPN that has not finished switching is caught.
+- **The checker now reads your answers and works like an agent.** When you answer a question, the AI re-reads the ticket with your answers and can look things up in the Confluence standards (such as the Brands & GEO Mapping page). The Review page shows "How your answers were used" and what it looked up.
+- **The site address can now come from Confluence.** When our own address list has no live site for a brand and market, the checker reads the "Brands & GEO Mapping" page. UK and COM, and CA and EN-CA, are treated as the same market.
+- **A "Confirm before the check starts" panel on the Review page.** It lists the VPN, screen size, links and ticket status, and the check starts only after you confirm. It replaces the pop-up that could be blocked.
+- **A "Save answers" button for tickets that cannot be checked yet.** The questions are still asked and your answers are kept.
+
 - **One agreed reference for the results files, in PLAN.md.** After a day of back-and-forth with the results page (Cowork), the rules are now written down in one section: what the results files promise, what the page relies on, and who may change what. In short: only the upload writes to the shared folder, and every computer must be up to date before it uploads. The page now checks on every load that each result adds up, and flags anything that doesn't instead of quietly correcting it.
 
+### Changed
+
+- **Remarks now hold only what really matters to someone reading the ticket.** Removed "The platform was taken from the pre-check", "The page was checked on the live site, logged out", every "The reviewer …" line and the per-market tally lines. The only automatic Remark left is the standard's "not checked" line for a market you chose not to check.
+- **Questions now sit above the check results, and old results stay hidden until a check has run.** Earlier results are also hidden in the ticket list while a check is in progress, and "Recheck ticket" no longer shows while a check is being prepared or running.
+- **Table cells in Jira tickets are now separated when the checker reads them,** and line breaks inside a paragraph are kept.
+- **The AI is told to look up only the address the check will use** (the live address for a post-check, the QA address for a pre-check).
+
+- **Re-runs on the same day count each check once, with its newest result.** The brand's status, the top numbers and a day's totals take each check's latest result that day. A one-check re-run updates that check without hiding the rest of the day's checks. Run history lists every run separately. Before, only the run with the most checks was kept and the others were dropped.
+- **Uploads send every run of the day that isn't in OneDrive yet.** "Done Today's test" and the GUI's Upload button now also send any other finished run of that day that hasn't been uploaded. The GUI still always sends the run you reviewed. The results data is rebuilt after the files are copied, so it never links to a report that isn't there.
+- **Storage clean-up counts runs, not days.** "Keep the newest 3" now means the newest 3 runs per brand and country, so two runs on one day use two of the three places. Anything 90 days old or newer is still kept. The OneDrive Storage card on the GUI Dashboard now says so, and lists a run's start time next to its date. The upload guide (`docs/AUTO-UPLOAD-SYSTEM.md`) now shows the one-folder-per-run layout.
+- **Review uses a newer, more careful AI model.** Review's verdicts now come from Claude Sonnet 5.5 on high effort, which thinks before it answers, instead of the older Sonnet 4.6. If the model ever declines a request, the earlier Sonnet answers instead of Review coming back empty. Visual Check keeps its current model.
+
 ### Fixed
+
+- **The Submit button now starts the check.** It used to do nothing on some tickets.
+- **Links in a Jira table no longer run into the next cell.** For example "…/es/casino/nuevos/9hreflanges-ES" is now read as the real link.
+- **A ticket listing several markets no longer gets stuck on "no live URL".** The checker asks which markets to check instead of failing.
+- **A ticket that cannot be checked no longer shows a "Decisions recorded" box you cannot answer.**
 
 - **The banner check now visits each brand's real game pages, not Slingo's.** Every brand used to be checked on Slingo's page addresses (/slots/, /casino/, /bingo/ and so on), which many brands don't have. Each brand now has its own list of real game category pages, kept in one place:
   - **Checked live today:** all seven Spanish sites (Genting, Ice36, Lord Ping, Mega Casino, Prime Casino, Slingo, Spin Genie), Prime Slots and Prime Scratch Cards.
@@ -37,13 +61,6 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **The results page now gets every check of each brand's latest day.** The list of individual checks in the results data was cut off at 500 rows, so once a day could hold several runs (726 rows on 2026-12-10), some runs looked like they had fewer checks than they really ran. The list is now complete. The file grows from about 140 KB to 186 KB.
 - **Two more older re-runs are listed with their reports.** Ice36 UK and COM on 3 September had small re-runs whose reports are stored in OneDrive, but they were not listed because those days still pointed at old Netlify links. They are now listed like Ice36 Spain that day. The full runs are marked "report not kept", since only their numbers survive.
 - **Every stored report now says which run it is.** 85 older reports, from before each run had its own folder, only said "test-results". They now carry a proper run name, worked out from when the run started.
-
-### Changed
-
-- **Re-runs on the same day count each check once, with its newest result.** The brand's status, the top numbers and a day's totals take each check's latest result that day. A one-check re-run updates that check without hiding the rest of the day's checks. Run history lists every run separately. Before, only the run with the most checks was kept and the others were dropped.
-- **Uploads send every run of the day that isn't in OneDrive yet.** "Done Today's test" and the GUI's Upload button now also send any other finished run of that day that hasn't been uploaded. The GUI still always sends the run you reviewed. The results data is rebuilt after the files are copied, so it never links to a report that isn't there.
-- **Storage clean-up counts runs, not days.** "Keep the newest 3" now means the newest 3 runs per brand and country, so two runs on one day use two of the three places. Anything 90 days old or newer is still kept. The OneDrive Storage card on the GUI Dashboard now says so, and lists a run's start time next to its date. The upload guide (`docs/AUTO-UPLOAD-SYSTEM.md`) now shows the one-folder-per-run layout.
-- **Review uses a newer, more careful AI model.** Review's verdicts now come from Claude Sonnet 5.5 on high effort, which thinks before it answers, instead of the older Sonnet 4.6. If the model ever declines a request, the earlier Sonnet answers instead of Review coming back empty. Visual Check keeps its current model.
 
 ## [Unreleased] - 2026-12-09
 

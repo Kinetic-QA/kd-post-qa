@@ -110,13 +110,23 @@ test.describe('#31 markets the ticket lists but the recorded list does not have'
     expect(L.remarksFromDecisions([{ ...d, answer: d.options[0], unresolved: false }], 'The reviewer'))
       .toEqual(['DE is listed in the ticket but is not on the recorded Ice36 GEO list, so it was not checked.']);
     const other = L.remarksFromDecisions([{ ...d, answer: d.options[1], unresolved: false }], 'The reviewer');
-    expect(other).toHaveLength(1);
-    expect(other[0]).not.toContain('was not checked');
+    expect(other).toHaveLength(0);
   });
 
   test('Ice36 tickets get the "switch market from the sidebar" reminder; other brands do not', () => {
     const base = { description: 'A description long enough.', attachmentCount: 0, phase: 'pre-check' as const, status: 'Ready For QA', geo: 'IE', envUrl: 'https://qa.ice36.com/en-IE/' };
     expect(buildReadiness({ ...base, brand: 'I36' }).map(r => r.label)).toContain('Ice36 market confirmed');
     expect(buildReadiness({ ...base, brand: 'SC' }).map(r => r.label)).not.toContain('Ice36 market confirmed');
+  });
+
+  test('links written on the ticket (description or comments) count as the reference and as a fallback URL', () => {
+    const base = { description: 'A description long enough, no link here.', attachmentCount: 0, phase: 'pre-check' as const, status: 'Ready For QA', brand: 'SC', geo: 'UK' };
+    const none = buildReadiness({ ...base, envUrl: null });
+    expect(none.find(r => r.label === 'QA URL available')?.level).toBe('fail');
+    expect(none.find(r => r.label === 'Reference available')?.level).toBe('warn');
+    const withLinks = buildReadiness({ ...base, envUrl: null, ticketUrls: ['https://qa.example.com/page'] });
+    expect(withLinks.find(r => r.label === 'QA URL available')?.level).toBe('warn');
+    expect(withLinks.find(r => r.label === 'QA URL available')?.detail).toContain('https://qa.example.com/page');
+    expect(withLinks.find(r => r.label === 'Reference available')).toMatchObject({ level: 'ok' });
   });
 });

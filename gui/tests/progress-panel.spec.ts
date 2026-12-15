@@ -12,24 +12,24 @@ const withStates = (states: Record<string, string>): Row[] => L.progressRows().m
 test.describe('progress panel', () => {
   test('every row starts waiting, in the order the check runs', () => {
     const rows: Row[] = L.progressRows();
-    expect(rows.map(r => r.id)).toEqual(['load', 'standards', 'scope', 'refs', 'vpn', 'status', 'questions', 'run']);
+    expect(rows.map(r => r.id)).toEqual(['load', 'standards', 'scope', 'refs', 'vpn', 'status', 'run']);
     expect(rows.every(r => r.state === 'waiting' && r.detail === 'Not started yet.')).toBe(true);
   });
 
   test('counts and bar follow the processed rows', () => {
     const s = L.progressSummary(withStates({ load: 'passed', standards: 'passed', scope: 'checking' }), { text: 'Checking brand, GEO and scope…' });
-    expect(s.count).toBe('2 of 8 checks processed · 2 passed');
-    expect(s.percent).toBe(25);
+    expect(s.count).toBe('2 of 7 checks processed · 2 passed');
+    expect(s.percent).toBe(29);
     expect(s.current).toBe('Checking brand, GEO and scope…');
     expect(s.footer).toBe('Initial check in progress · posting paused');
     expect(s.needsDecision).toBe(false);
   });
 
   test('when done, the footer says what needs a person and that nothing was posted', () => {
-    const rows = withStates({ load: 'passed', standards: 'passed', scope: 'passed', refs: 'passed', vpn: 'confirm', status: 'passed', questions: 'passed', run: 'passed' });
+    const rows = withStates({ load: 'passed', standards: 'passed', scope: 'passed', refs: 'passed', vpn: 'confirm', status: 'passed', run: 'passed' });
     const s = L.progressSummary(rows, { done: true });
     expect(s.current).toBe('Done — preparatory checks finished, confirmation needed');
-    expect(s.footer).toBe('7 passed · 1 needs confirmation · comment not posted');
+    expect(s.footer).toBe('6 passed · 1 needs confirmation · comment not posted');
     expect(s.needsDecision).toBe(true);
   });
 
@@ -65,6 +65,37 @@ test.describe('progress panel', () => {
     expect(r.refs).toMatchObject({ state: 'confirm' });
     expect(r.refs.detail).toContain('Reference available');
     expect(r.scope).toMatchObject({ state: 'problem' });
+  });
+
+  test('the scope row says it read the description and the comments', () => {
+    const r = L.scopeRefsRows(ready({ priorComments: [{ id: '1' }, { id: '2' }] }));
+    expect(r.scope.detail).toContain('Read the description and 2 comments.');
+    expect(L.scopeRefsRows(ready()).scope.detail).toContain('Read the description.');
+  });
+
+  test('sample links found on the ticket are listed on the references row', () => {
+    const r = L.scopeRefsRows(ready({ ticketUrls: ['https://a.example/x', 'https://b.example/y'] }));
+    expect(r.refs.state).toBe('passed');
+    expect(r.refs.detail).toContain('https://a.example/x');
+    expect(r.refs.detail).toContain('https://b.example/y');
+  });
+
+  test('there is no separate open-questions row', () => {
+    expect(L.progressRows().map((r: Row) => r.id)).not.toContain('questions');
+  });
+
+  test('while questions are waiting, the panel says the check has not started', () => {
+    const s = L.progressSummary(withStates({ load: 'passed', standards: 'passed', scope: 'passed', refs: 'passed', vpn: 'passed', status: 'passed' }), { waiting: true });
+    expect(s.current).toContain('Waiting for your decisions');
+    expect(s.footer).toBe('Automated check not started · comment not posted');
+  });
+
+  test('one submit needs every question answered; unresolved ones are flagged for a second confirmation', () => {
+    const d = (id: string, choice: string, text = '') => ({ id, choice, text });
+    expect(L.checkAllAnswers([d('a', 'Use the description'), d('b', '')])).toMatchObject({ ok: false, missingCount: 1 });
+    expect(L.checkAllAnswers([d('a', 'custom', '  ')]).ok).toBe(false);
+    expect(L.checkAllAnswers([d('a', 'custom', 'link'), d('b', 'x')])).toMatchObject({ ok: true, unresolved: [] });
+    expect(L.checkAllAnswers([d('a', 'unresolved'), d('b', 'x')])).toMatchObject({ ok: true, unresolved: ['a'] });
   });
 
   test('no named page or section asks for confirmation', () => {

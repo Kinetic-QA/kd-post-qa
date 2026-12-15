@@ -61,9 +61,17 @@ export interface JiraTransition {
 
 // ─── ADF → Plain Text ─────────────────────────────────────────────────────────
 
-function adfToText(node: any): string {
+export function adfToText(node: any): string {
   if (!node) return '';
   if (node.type === 'text') return node.text ?? '';
+  if (node.type === 'hardBreak') return '\n';
+  // A table: one line per row, cells separated, so a link in one cell is never glued to
+  // the next cell's text (it used to read "…/es/casino/9hreflanges-ES").
+  if (node.type === 'table') return (node.content ?? []).map(adfToText).join('\n');
+  if (node.type === 'tableRow') return (node.content ?? []).map(adfToText).join(' | ');
+  if (node.type === 'tableCell' || node.type === 'tableHeader') {
+    return (node.content ?? []).map(adfToText).map((s: string) => s.trim()).filter(Boolean).join(' ');
+  }
   if (node.type === 'doc') return (node.content ?? []).map(adfToText).join('\n');
   if (node.type === 'paragraph') return (node.content ?? []).map(adfToText).join('');
   if (node.type === 'bulletList' || node.type === 'orderedList') {
