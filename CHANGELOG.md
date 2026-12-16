@@ -9,7 +9,12 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
-## [Unreleased] - 2026-12-10
+## [Unreleased] - 2026-12-16
+
+### Changed
+
+- **Test recordings on the results page are now sharp and in full colour.** Each test's recording used to be turned into a GIF, which can only show 256 colours and had to be made small (560 pixels wide), so game pictures and banners looked grainy. It is now an animated WebP picture, 900 pixels wide and in full colour, at about the same file size (the largest on a real Lord Ping Spain run was 1.9 MB). The full video file is still uploaded next to it as before. Runs uploaded before today keep their GIFs and still play.
+
 
 ### Added
 
