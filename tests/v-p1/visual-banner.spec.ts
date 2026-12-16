@@ -23,7 +23,7 @@ import { currentGeoFeatures, bannerCategoryPagesFor } from '../../helpers/geo-fe
  * annotation, not a failure.
  *
  * Brand banner format is NOT uniform — confirmed live and reused from
- * tests/p2/banner.spec.ts's own header comment: GC/MC/SNG/SC/PC/ZI render
+ * tests/p2/banner.spec.ts's own header comment: GC/MC/SNG/SC/PC render
  * the banner image and its CTA as one baked-together image (a separate
  * overlaid CTA element is a fail for these); every other brand still has
  * them as genuinely separate elements by design (not a fail there, and no
@@ -105,7 +105,9 @@ import { currentGeoFeatures, bannerCategoryPagesFor } from '../../helpers/geo-fe
  * per-slide, per-check timeline instead of one flat block.
  */
 
-const NEW_FORMAT_BRANDS = ['GC', 'MC', 'SNG', 'SC', 'PC', 'ZI'];
+// ZI is NOT new format (Reeve, 2026-12-16; tests/p2/banner.spec.ts already
+// said GC/MC/SNG/SC/PC only) - it was wrongly listed here until then.
+const NEW_FORMAT_BRANDS = ['GC', 'MC', 'SNG', 'SC', 'PC'];
 // The slide's image layer: the foreground on most brands, the background on
 // ZI, which has no foreground (see the header comment).
 async function bannerImageLayer(slide: Locator): Promise<Locator> {
@@ -325,7 +327,7 @@ test.describe('Visual P1 - Banner', () => {
           await test.step(`CTA structure (${newFormat ? 'new' : 'old'} banner format, ${slideLabel})`, async () => {
             // A link wrapping the whole banner picture is the image itself
             // being clickable (the baked-in CTA), not a separate element on
-            // top of it: ZI and GC "app exclusive" slides, 2026-12-16.
+            // top of it: GC "app exclusive" slide, 2026-12-16.
             const separateCtaCount = (await foreground.locator('a, button').filter({ hasNot: page.locator('picture, img') }).count())
               - (await foreground.locator(TERMS_LINKS).count());
             if (newFormat) {
