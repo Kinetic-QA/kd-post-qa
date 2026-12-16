@@ -11,13 +11,13 @@
 // For each such run that has no recordings in OneDrive and whose run folder is
 // still on this computer:
 //   1. the run's pictures and videos are built from the local results.json in a
-//      temporary folder (same builder and GIF settings as a normal upload);
+//      temporary folder (same builder and animation settings as a normal upload);
 //   2. every row of the new build is matched to the same row of the existing
 //      OneDrive report.json (same spec file, position, id, name, status and
 //      exact duration). If ANY row does not match, that run is skipped and listed —
 //      the results are never changed;
 //   3. the files are copied in, then report.json gets the file names
-//      (shot / shots / video / gif) added to its rows, "reportOnly" removed and
+//      (shot / shots / video / anim) added to its rows, "reportOnly" removed and
 //      "mediaBackfilled" set to today's date. Nothing else in report.json
 //      changes; data.json and pin files are never touched;
 //   4. if the day has a combined report (Data/<BRAND>/<date>/report.json) it is
@@ -41,7 +41,7 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const RECORDING_EXT = /\.(webp|gif|webm)$/i;
 const KEEP_LAST = 3;
 const KEEP_DAYS = 90;
-const MEDIA_FIELDS = ['shot', 'shots', 'video', 'gif'];
+const MEDIA_FIELDS = ['shot', 'shots', 'video', 'anim', 'gif'];
 
 const dirsIn = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name) : []);
 const hasRecordings = dir => fs.existsSync(dir) && fs.readdirSync(dir, { withFileTypes: true })
@@ -66,7 +66,7 @@ function localResultsCandidates(root, brand, geo, date, run) {
 }
 
 // Rough size of what would be copied: the recordings and screenshots the
-// results.json points at (GIFs come on top, usually under 3.5 MB each).
+// results.json points at (animations come on top, usually under 3.5 MB each).
 function estimateBytes(resultsPath) {
   const dir = path.dirname(resultsPath);
   let bytes = 0;
@@ -131,7 +131,7 @@ function mergeMedia(existing, built) {
 }
 
 // Which local results.json is the uploaded run: the first candidate whose
-// results match OneDrive row for row (checked without GIFs, so it is quick).
+// results match OneDrive row for row (checked without animations, so it is quick).
 function matchingResults(r, existing) {
   const reasons = [];
   for (const p of r.candidates) {
@@ -221,7 +221,7 @@ function main(argv) {
   for (const r of plan.runs) console.log(`  ${`${r.brand} ${r.geo} ${r.date}`.padEnd(24)} ${mb(r.estBytes)} of recordings and screenshots on this computer`);
   if (plan.noLocalCopy.length) console.log(`\nCannot back-fill, the run is no longer on this computer: ${plan.noLocalCopy.join(', ')}`);
   const est = plan.runs.reduce((n, r) => n + r.estBytes, 0);
-  console.log(`\n${plan.runs.length} runs, about ${mb(est)} plus a GIF of each recording.`);
+  console.log(`\n${plan.runs.length} runs, about ${mb(est)} plus an animated WebP of each recording.`);
   if (!apply) { if (plan.runs.length) console.log('Dry run only. Add --apply to back-fill.'); return; }
 
   const { markOnlineOnly } = require('../helpers/onedrive-upload.cjs');

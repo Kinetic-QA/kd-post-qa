@@ -1,5 +1,6 @@
 // Report data for the QA Automated Regression page (PLAN.md, 2026-12-04:
-// "The Artifact Shows the Report: report.json, Screenshots and GIF Recordings").
+// "The Artifact Shows the Report: report.json, Screenshots and GIF Recordings";
+// 2026-12-07: "Recordings: Replace GIF with Animated WebP").
 //
 // The page reads the shared OneDrive folder through the viewer's Microsoft 365
 // connector, which serves JSON and images but refuses video and can't fetch a
@@ -7,18 +8,21 @@
 //   report.json      the whole run, in the shape the page parses
 //   shot-*.png       every screenshot (one row can have several)
 //   *.webm           every recording, kept as the full-quality evidence
-//   *.gif            each recording as an animated GIF, which the page can play
+//   *.webp           each recording as an animated WebP (field "anim"), which the
+//                    page can play: full colour and 900 px wide, about the size
+//                    of the old 560 px, 256-colour GIF. Runs uploaded before
+//                    2026-12-16 have a .gif (field "gif") instead and keep it.
 //
 // Read-only on the run folder. Writes only into --out.
 //
 // Usage:
 //   node scripts/build-report-data.cjs <run>/test-results/results.json --out <dir>
 //        [--brand MC --geo ES --date 2026-11-23 --run run-15-00-13]   (else read from the path)
-//        [--no-gif]                                                   (skip the ffmpeg step)
+//        [--no-anim]                                                  (skip the ffmpeg step; --no-gif still works)
 //   node scripts/build-report-data.cjs --combine <out>/report.json <a>/report.json <b>/report.json ...
 //        writes one report holding every GEO's checks, with geo "all".
 //
-// GIFs use the ffmpeg that comes with the project (the ffmpeg-static package,
+// Animations use the ffmpeg that comes with the project (the ffmpeg-static package,
 // installed by npm install). FFMPEG_PATH, or an ffmpeg on PATH, is the fallback.
 
 const fs = require('fs');
@@ -27,22 +31,24 @@ const { spawnSync } = require('child_process');
 const { isRunId, runIdFromStart } = require('../helpers/run-id.cjs');
 
 const ERROR_CAP = 1500;
-const GIF_MAX_BYTES = 3.5 * 1024 * 1024;
-// First the PLAN.md settings, then smaller steps until the GIF is under the
-// limit. A long recording (e.g. the banner check across every page) can still
-// be over 3.5 MB at the PLAN's second step, so two further steps follow.
-const GIF_FILTERS = [
-  'fps=3,scale=560:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=64[p];[b][p]paletteuse=dither=bayer:bayer_scale=3',
-  'fps=2,scale=420:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=32[p];[b][p]paletteuse=dither=none',
-  'fps=1.5,scale=360:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=32[p];[b][p]paletteuse=dither=none',
-  'fps=1,scale=320:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=24[p];[b][p]paletteuse=dither=none',
+const ANIM_MAX_BYTES = 3.5 * 1024 * 1024;
+// First the PLAN.md setting, then its fallbacks in order, until the WebP is
+// under the limit. A long recording (e.g. the banner check across every page)
+// can still be over at the PLAN's last step, so one smaller step follows.
+const ANIM_STEPS = [
+  { vf: 'fps=4,scale=900:-1:flags=lanczos', q: 55 },
+  { vf: 'fps=4,scale=900:-1:flags=lanczos', q: 40 },
+  { vf: 'fps=3,scale=720:-1:flags=lanczos', q: 40 },
+  { vf: 'fps=2,scale=560:-1:flags=lanczos', q: 40 },
+  { vf: 'fps=1,scale=480:-1:flags=lanczos', q: 35 },
 ];
 
 function parseArgs(argv) {
   const args = { _: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--no-gif' || a === '--combine') args[a.slice(2)] = true;
+    if (a === '--no-anim' || a === '--no-gif') args['no-anim'] = true;
+    else if (a === '--combine') args.combine = true;
     else if (a.startsWith('--')) args[a.slice(2)] = argv[++i];
     else args._.push(a);
   }
@@ -110,17 +116,20 @@ function findFfmpeg() {
   return null;
 }
 
-function makeGif(ffmpeg, src, dest) {
+function makeAnim(ffmpeg, src, dest) {
   // One retry: a conversion that fails once (seen 2026-12-04, likely Windows
   // briefly locking the file) succeeded every time when simply run again.
-  const once = filter => spawnSync(ffmpeg, ['-v', 'error', '-y', '-i', src, '-vf', filter, dest], { stdio: ['ignore', 'ignore', 'pipe'] });
-  const run = filter => { const r = once(filter); return r.status === 0 ? r : once(filter); };
-  for (const filter of GIF_FILTERS) {
-    const r = run(filter);
+  const once = ({ vf, q }) => spawnSync(ffmpeg, [
+    '-v', 'error', '-y', '-i', src, '-vf', vf,
+    '-c:v', 'libwebp_anim', '-lossless', '0', '-q:v', String(q), '-loop', '0', '-an', dest,
+  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const run = step => { const r = once(step); return r.status === 0 ? r : once(step); };
+  for (const step of ANIM_STEPS) {
+    const r = run(step);
     if (r.status !== 0) return `ffmpeg failed: ${String(r.stderr).trim().slice(0, 200)}`;
-    if (fs.statSync(dest).size <= GIF_MAX_BYTES) return null;
+    if (fs.statSync(dest).size <= ANIM_MAX_BYTES) return null;
   }
-  return `GIF still ${mb(fs.statSync(dest).size)} at the smallest setting (kept anyway; the .webm is the full recording)`;
+  return `WebP still ${mb(fs.statSync(dest).size)} at the smallest setting (kept anyway; the .webm is the full recording)`;
 }
 
 function buildRun(resultsPath, args) {
@@ -149,9 +158,10 @@ function buildRun(resultsPath, args) {
   if (!isRunId(meta.run) && results.stats?.startTime) meta.run = runIdFromStart(results.stats.startTime) || meta.run;
   fs.mkdirSync(outDir, { recursive: true });
 
-  const ffmpeg = args['no-gif'] ? null : findFfmpeg();
+  const skipAnim = Boolean(args['no-anim'] || args['no-gif']); // 'no-gif': older callers (backfill-media)
+  const ffmpeg = skipAnim ? null : findFfmpeg();
   const problems = [];
-  if (!args['no-gif'] && !ffmpeg) problems.push('ffmpeg not found (PATH or FFMPEG_PATH) — no GIFs made');
+  if (!skipAnim && !ffmpeg) problems.push('ffmpeg not found (PATH or FFMPEG_PATH) — no animations made');
 
   const usedNames = new Set();
   const uniqueName = (base, ext) => {
@@ -162,7 +172,7 @@ function buildRun(resultsPath, args) {
   };
 
   let rowIndex = 0;
-  const counts = { shots: 0, videos: 0, gifs: 0 };
+  const counts = { shots: 0, videos: 0, anims: 0 };
   const specs = [];
   for (const [file, rows] of collectRows(results)) {
     const tests = [];
@@ -203,7 +213,7 @@ function buildRun(resultsPath, args) {
       if (shots.length) row.shot = shots[0];
       if (shots.length > 1) row.shots = shots;
 
-      // Recording: keep the .webm, add a GIF the page can play inline.
+      // Recording: keep the .webm, add an animated WebP the page can play inline.
       const video = (result.attachments ?? []).find(a => a.name === 'video' && a.path);
       if (video) {
         const src = resolveAttachment(video.path, testResultsDir);
@@ -215,10 +225,10 @@ function buildRun(resultsPath, args) {
           row.video = webm;
           counts.videos++;
           if (ffmpeg) {
-            const gif = uniqueName(base, '.gif');
-            const err = makeGif(ffmpeg, src, path.join(outDir, gif));
+            const anim = uniqueName(base, '.webp');
+            const err = makeAnim(ffmpeg, src, path.join(outDir, anim));
             if (err) problems.push(`${geo} ${idPart}: ${err}`);
-            else { row.gif = gif; counts.gifs++; }
+            else { row.anim = anim; counts.anims++; }
           }
         }
       }
@@ -238,7 +248,7 @@ function buildRun(resultsPath, args) {
 
   const total = fs.readdirSync(outDir).reduce((n, f) => n + fs.statSync(path.join(outDir, f)).size, 0);
   const log = [
-    `${meta.brand} ${meta.geo} ${meta.date} ${meta.run}: ${rowIndex} checks, ${counts.shots} screenshots, ${counts.videos} recordings, ${counts.gifs} GIFs`,
+    `${meta.brand} ${meta.geo} ${meta.date} ${meta.run}: ${rowIndex} checks, ${counts.shots} screenshots, ${counts.videos} recordings, ${counts.anims} animations`,
     `report.json ${(fs.statSync(reportPath).size / 1024).toFixed(0)} KB; folder ${mb(total)} -> ${outDir}`,
     ...problems.map(p => `WARNING: ${p}`),
   ];
@@ -263,9 +273,10 @@ function combine(outPath, inputs) {
     for (const s of reports[i].specs) {
       if (!specs.has(s.file)) specs.set(s.file, []);
       for (const t of s.tests) {
-        const row = { ...t, shot: prefix(t.shot), video: prefix(t.video), gif: prefix(t.gif) };
+        // "gif" stays for runs uploaded before the WebP change (2026-12-16).
+        const row = { ...t, shot: prefix(t.shot), video: prefix(t.video), anim: prefix(t.anim), gif: prefix(t.gif) };
         if (t.shots) row.shots = t.shots.map(prefix);
-        for (const k of ['shot', 'video', 'gif']) if (row[k] === undefined) delete row[k];
+        for (const k of ['shot', 'video', 'anim', 'gif']) if (row[k] === undefined) delete row[k];
         specs.get(s.file).push(row);
       }
     }

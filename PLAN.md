@@ -1712,10 +1712,10 @@ connector: it returned the WebP as an image, with the page's small print legible
 
 ### Definition of done
 
-- [ ] A new run writes a `.webp` animation and names it `anim` in report.json.
-- [ ] No `.webp` exceeds the size cap.
-- [ ] The `.webm` is still uploaded for every test.
-- [ ] A run uploaded before this change still plays its GIF in the page.
+- [x] A new run writes a `.webp` animation and names it `anim` in report.json.
+- [x] No `.webp` exceeds the size cap.
+- [x] The `.webm` is still uploaded for every test.
+- [x] A run uploaded before this change still plays its GIF in the page.
 
 ---
 
@@ -3193,8 +3193,51 @@ know that - only that the entry does not match what the files promise.
 
 ### Still open
 
-- [ ] **WebP recordings in the uploader.** Yours, and the last piece.
+- [x] **WebP recordings in the uploader.** Built 2026-12-16 - see "Instructions for the Dashboard: Recordings Are Now Animated WebP" below.
 
 ---
 
 *Notes added by: Claude (Cowork) - 2026-12-10 (early warning built)*
+
+---
+
+## Instructions for the Dashboard: Recordings Are Now Animated WebP — Claude Code — 2026-12-16
+
+**For Cowork to read and apply to the QA Automated Regression page (the artifact).**
+Built as planned in "Recordings: Replace GIF with Animated WebP" (2026-12-07).
+
+### What changed in the files the page reads
+
+| Field in a check (report.json) | Runs uploaded from 2026-12-16 | Runs uploaded before |
+|---|---|---|
+| `anim` | the animated `.webp` file name (900 px, full colour) | not there |
+| `gif` | not there | the animated `.gif` file name, unchanged |
+| `video` | the `.webm`, unchanged | the `.webm`, unchanged |
+| `shot` / `shots` | unchanged | unchanged |
+
+In the day's combined report (`Data/<BRAND>/<date>/report.json`), `anim` carries
+the same folder prefix as the other media (for example `ES/14-45-56/....webp`).
+Old runs were not converted.
+
+### What the page must do
+
+1. Play `anim` when it is there, otherwise `gif`. The page already does this,
+   so no change should be needed - please confirm with the first new upload.
+2. A check can have neither: a test that was skipped straight away has a
+   recording under a second long, and its WebP is a single near-blank frame
+   (about 1 KB). Showing it is fine; nothing special is needed.
+3. The "removed after 90 days" line applies to `anim` exactly as to `gif`.
+
+### Measured (LP ES, 10 Dec run, rebuilt locally)
+
+55 checks, 55 WebPs, none over the 3.5 MB cap. The largest (the banner check
+across every page) is 1.9 MB at the first setting (4 fps, 900 px, quality 55).
+
+### Definition of done (page)
+
+- [ ] A run uploaded after 2026-12-16 plays its WebP animations.
+- [ ] A run uploaded before still plays its GIFs.
+
+---
+
+*Instructions added by: Claude Code — 2026-12-16 (animated WebP recordings)*

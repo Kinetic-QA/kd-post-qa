@@ -5,7 +5,7 @@
 // Every run gets its own folder (2026-12-10), named after its run-HH-MM-SS
 // folder on this computer:
 //   Data/<BRAND>/<date>/<GEO>/<HH-MM-SS>/  report.json, every screenshot, every
-//                                          recording (.webm) and a GIF of each.
+//                                          recording (.webm) and an animated WebP of each.
 // No traces. So a second run of the same country on the same day no longer
 // writes over the first (4 Dec SC ES: the 18:44 re-run replaced the 18:20 run).
 // Runs uploaded before this change sit directly in Data/<BRAND>/<date>/<GEO>/
