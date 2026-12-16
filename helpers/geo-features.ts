@@ -2662,6 +2662,12 @@ export function currentGeoFeatures(): GeoFeatureConfig {
 //   tests/p1/game-category-navigation.spec.ts clicks and confirms on real
 //   runs. They were NOT re-opened by HTTP on 2026-12-10 (from Spain those
 //   sites send every visitor to their Spanish site).
+// - SNG, GC, PC, ZI and I36 outside Spain, and LP SE (2026-12-16, from a UK
+//   connection): read from each market's own header/menu/footer links in a
+//   real browser (GC with the stealth launcher). Every market answered from
+//   the UK except the COM sites, which send a UK visitor to the .co.uk site;
+//   PC/ZI/I36 COM use the same list as their UK site, not yet confirmed from
+//   a COM connection.
 // The banner check skips, never passes, any page that answers "page not
 // found" or sends the visitor elsewhere, so a stale address shows up as a
 // named skip in the report instead of a false pass.
@@ -2688,6 +2694,11 @@ const BANNER_CATEGORY_PAGES: Record<string, Record<string, BannerPage[]>> = {
       { label: 'Casino Games', path: 'casino-games/' },
       { label: 'Table Games', path: 'casino-games/table-games/' },
     ]])),
+    SE: [
+      { label: 'Online Slots', path: 'online-slots/' },
+      { label: 'Jackpots', path: 'online-slots/jackpots/' },
+      { label: 'Megaways', path: 'online-slots/megaways/' },
+    ],
   },
   GC: {
     ES: [
@@ -2702,6 +2713,36 @@ const BANNER_CATEGORY_PAGES: Record<string, Record<string, BannerPage[]>> = {
       { label: 'Roulette', path: 'juegos-casino/ruleta/' },
       { label: 'Video Bingo', path: 'juegos-casino/video-bingo/' },
     ],
+    UK: [
+      { label: 'Online Casino', path: 'casino/' },
+      { label: 'Online Slots', path: 'casino/slots/' },
+      { label: 'Jackpots', path: 'casino/jackpot-slots/' },
+      { label: 'Roulette', path: 'casino/online-roulette/' },
+      { label: 'Blackjack', path: 'casino/online-blackjack/' },
+      { label: 'Table Games', path: 'casino/table-games/' },
+      { label: 'Live Casino', path: 'live-casino/' },
+      { label: 'Live Roulette', path: 'live-casino/live-roulette/' },
+      { label: 'Live Blackjack', path: 'live-casino/live-blackjack/' },
+    ],
+    SE: [
+      { label: 'Slots', path: 'online-spelautomater/' },
+      { label: 'Jackpots', path: 'online-spelautomater/jackpots/' },
+      { label: 'Megaways', path: 'online-spelautomater/megaways/' },
+      { label: 'Casino', path: 'kasino/' },
+    ],
+    DK: [
+      { label: 'Slots', path: 'online-spillemaskiner/' },
+      { label: 'Jackpots', path: 'online-spillemaskiner/jackpots/' },
+      { label: 'Megaways', path: 'online-spillemaskiner/megaways/' },
+      { label: 'New Slots', path: 'online-spillemaskiner/nye/' },
+      { label: 'Live Casino', path: 'live-kasino/' },
+      { label: 'Live Roulette', path: 'live-kasino/live-roulette/' },
+      { label: 'Live Blackjack', path: 'live-kasino/live-blackjack/' },
+      { label: 'Game Shows', path: 'live-kasino/game-shows/' },
+      { label: 'Casino', path: 'kasino/' },
+      { label: 'Blackjack', path: 'kasino/blackjack/' },
+      { label: 'Roulette', path: 'kasino/roulette/' },
+    ],
   },
   I36: {
     ES: [
@@ -2715,6 +2756,30 @@ const BANNER_CATEGORY_PAGES: Record<string, Record<string, BannerPage[]>> = {
       { label: 'Roulette', path: 'ruleta/' },
       { label: 'Blackjack', path: 'blackjack/' },
       { label: 'Casino', path: 'casino/' },
+    ],
+    ...Object.fromEntries(['UK', 'COM', 'IE', 'CA'].map(geo => [geo, [
+        { label: 'Slots', path: 'slots-jackpots/' },
+        { label: 'New Slots', path: 'new-slots/' },
+        { label: 'Jackpots', path: 'jackpots/' },
+        { label: 'Megaways', path: 'megaways/' },
+        { label: 'Slingo', path: 'slingo/' },
+        { label: 'Live Casino', path: 'live-casino/' },
+        { label: 'Live Roulette', path: 'live-roulette/' },
+        { label: 'Casino', path: 'casino/' },
+        { label: 'Roulette', path: 'roulette/' },
+        { label: 'Blackjack', path: 'blackjack/' },
+    ]])),
+    DK: [
+      { label: 'Slots', path: 'spillemaskiner/' },
+      { label: 'New Slots', path: 'nye/' },
+      { label: 'Jackpots', path: 'jackpots/' },
+      { label: 'Megaways', path: 'megaways/' },
+      { label: 'Live Casino', path: 'live-casino/' },
+      { label: 'Live Roulette', path: 'live-roulette/' },
+      { label: 'Live Blackjack', path: 'live-blackjack/' },
+      { label: 'Casino', path: 'casino/' },
+      { label: 'Roulette', path: 'roulette/' },
+      { label: 'Blackjack', path: 'blackjack/' },
     ],
   },
   MC: {
@@ -2765,6 +2830,25 @@ const BANNER_CATEGORY_PAGES: Record<string, Record<string, BannerPage[]>> = {
       { label: 'Other Games', path: 'otros-juegos/' },
       { label: 'Quick Games', path: 'juegos-rapidos/' },
     ],
+    ...Object.fromEntries(['UK', 'IE', 'CA', 'COM'].map(geo => [geo, [
+        { label: 'Online Slots', path: 'online-slots/' },
+        { label: 'Jackpots', path: 'online-slots/jackpots/' },
+        { label: 'Megaways', path: 'online-slots/megaways/' },
+        { label: 'Live Casino', path: 'live-casino/' },
+        { label: 'Live Roulette', path: 'live-casino/live-roulette/' },
+        { label: 'Live Blackjack', path: 'live-casino/live-blackjack/' },
+        { label: 'Table Games', path: 'table-games/' },
+        { label: 'Roulette', path: 'online-roulette/' },
+        { label: 'Blackjack', path: 'online-blackjack/' },
+        { label: 'Slingo', path: 'slingo-games/' },
+        { label: 'Video Bingo', path: 'video-bingo/' },
+        { label: 'Instant Win', path: 'instant-win/' },
+    ]])),
+    SE: [
+      { label: 'Online Slots', path: 'online-slots/' },
+      { label: 'Instant Win', path: 'instant-win/' },
+      { label: 'Video Bingo', path: 'video-bingo/' },
+    ],
   },
   SC: {
     ES: [
@@ -2790,6 +2874,74 @@ const BANNER_CATEGORY_PAGES: Record<string, Record<string, BannerPage[]>> = {
       { label: 'Quick Games', path: 'juegos-rapidos/' },
       { label: 'Slingo', path: 'juegos-rapidos/slingo/' },
       { label: 'Video Bingo', path: 'juegos-rapidos/video-bingo/' },
+    ],
+    UK: [
+      { label: 'Slots', path: 'slots/' },
+      { label: 'Megaways', path: 'slots/megaways/' },
+      { label: 'Jackpots', path: 'slots/jackpots/' },
+      { label: 'Daily Jackpots', path: 'slots/daily-jackpots/' },
+      { label: 'Jackpot King', path: 'slots/jackpot-king/' },
+      { label: 'Instant Win', path: 'instant-win/' },
+      { label: 'Slingo', path: 'instant-win/slingo/' },
+      { label: 'Scratch Cards', path: 'instant-win/scratch-cards/' },
+      { label: 'Casino', path: 'casino/' },
+      { label: 'Roulette', path: 'casino/roulette/' },
+      { label: 'Blackjack', path: 'casino/blackjack/' },
+      { label: 'Bingo', path: 'bingo/' },
+    ],
+    ...Object.fromEntries(['IE', 'CA', 'ROW'].map(geo => [geo, [
+        { label: 'Slots', path: 'slots/' },
+        { label: 'Jackpots', path: 'slots/jackpots/' },
+        { label: 'Daily Jackpots', path: 'slots/daily-jackpots/' },
+        { label: 'Instant Win', path: 'instant-win/' },
+        { label: 'Slingo', path: 'instant-win/slingo/' },
+        { label: 'Scratch Cards', path: 'instant-win/scratch-cards/' },
+        { label: 'Casino', path: 'casino/' },
+        { label: 'Roulette', path: 'casino/roulette/' },
+        { label: 'Blackjack', path: 'casino/blackjack/' },
+    ]])),
+    'FR-CA': [
+      { label: 'Slots', path: 'slots/' },
+      { label: 'Megaways', path: 'slots/megaways/' },
+      { label: 'Jackpots', path: 'slots/jackpots/' },
+      { label: 'Instant Win', path: 'instant-win/' },
+      { label: 'Slingo', path: 'instant-win/slingo/' },
+      { label: 'Scratch Cards', path: 'instant-win/scratch-cards/' },
+      { label: 'Casino', path: 'casino/' },
+      { label: 'Roulette', path: 'casino/roulette/' },
+      { label: 'Blackjack', path: 'casino/blackjack/' },
+      { label: 'Game Shows', path: 'casino/game-shows/' },
+    ],
+    AB: [
+      { label: 'Slots', path: 'slots/' },
+      { label: 'New Slots', path: 'slots/new/' },
+      { label: 'Megaways', path: 'slots/megaways/' },
+      { label: 'Jackpots', path: 'slots/jackpots/' },
+      { label: 'Casino', path: 'casino/' },
+      { label: 'Roulette', path: 'casino/roulette/' },
+      { label: 'Blackjack', path: 'casino/blackjack/' },
+      { label: 'Live Casino', path: 'live-casino/' },
+      { label: 'Live Roulette', path: 'live-casino/live-roulette/' },
+      { label: 'Live Blackjack', path: 'live-casino/live-blackjack/' },
+      { label: 'Game Shows', path: 'live-casino/game-shows/' },
+    ],
+    ON: [
+      { label: 'Slots', path: 'slots/' },
+      { label: 'New Slots', path: 'slots/new/' },
+      { label: 'Megaways', path: 'slots/megaways/' },
+      { label: 'Jackpots', path: 'slots/jackpots/' },
+      { label: 'Slingo', path: 'slots/slingo/' },
+      { label: 'Casino', path: 'casino/' },
+      { label: 'Roulette', path: 'casino/roulette/' },
+      { label: 'Blackjack', path: 'casino/blackjack/' },
+      { label: 'Live Casino', path: 'live-casino/' },
+      { label: 'Live Roulette', path: 'live-casino/live-roulette/' },
+      { label: 'Live Blackjack', path: 'live-casino/live-blackjack/' },
+      { label: 'Game Shows', path: 'live-casino/game-shows/' },
+    ],
+    SE: [
+      { label: 'Slots', path: 'slots/' },
+      { label: 'Jackpots', path: 'slots/jackpots/' },
     ],
   },
   PSL: {
@@ -2846,6 +2998,21 @@ const BANNER_CATEGORY_PAGES: Record<string, Record<string, BannerPage[]>> = {
     SE: [
       { label: 'Online Slots', path: 'slots/' },
     ],
+  },
+  ZI: {
+    ...Object.fromEntries(['UK', 'COM'].map(geo => [geo, [
+        { label: 'Bingo Rooms', path: 'bingo-rooms/' },
+        { label: 'Video Bingo', path: 'bingo-rooms/video-bingo/' },
+        { label: 'Online Slots', path: 'online-slots/' },
+        { label: 'Megaways', path: 'online-slots/megaways/' },
+        { label: 'New Slots', path: 'online-slots/new/' },
+        { label: 'Slingo', path: 'slingo/' },
+        { label: 'Jackpots', path: 'jackpots/' },
+        { label: 'Instant Win', path: 'instant-win-games/' },
+        { label: 'Casino Games', path: 'casino-games/' },
+        { label: 'Live Casino', path: 'casino-games/live-casino/' },
+        { label: 'Table Games', path: 'casino-games/table-games/' },
+    ]])),
   },
 };
 
