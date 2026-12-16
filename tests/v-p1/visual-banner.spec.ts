@@ -1,4 +1,5 @@
 import { test, expect } from '../../helpers/stealth-fixtures';
+import type { Locator } from '@playwright/test';
 import { dismissCookieConsent, dismissCampaignPopup, setupCampaignPopupWatcher } from '../../helpers/common';
 import { currentGeoFeatures, bannerCategoryPagesFor } from '../../helpers/geo-features';
 
@@ -22,7 +23,7 @@ import { currentGeoFeatures, bannerCategoryPagesFor } from '../../helpers/geo-fe
  * annotation, not a failure.
  *
  * Brand banner format is NOT uniform — confirmed live and reused from
- * tests/p2/banner.spec.ts's own header comment: GC/MC/SNG/SC/PC/ZI render
+ * tests/p2/banner.spec.ts's own header comment: GC/MC/SNG/SC/PC render
  * the banner image and its CTA as one baked-together image (a separate
  * overlaid CTA element is a fail for these); every other brand still has
  * them as genuinely separate elements by design (not a fail there, and no
@@ -69,6 +70,14 @@ import { currentGeoFeatures, bannerCategoryPagesFor } from '../../helpers/geo-fe
  * exact dimensions) need a slide to actually be the active/on-screen one, so
  * those click each slide into view first.
  *
+ * Zingo Bingo (confirmed live 2026-12-16) has no MainBanner_foreground at
+ * all: each slide's image sits in <div class="MainBanner_background...">,
+ * with the terms text (and its "Bonus Policy applies" link) inside the same
+ * div. So the image layer is the foreground when there is one, otherwise the
+ * background, and links inside the terms text never count as a CTA. A link
+ * that wraps the whole banner picture is the image itself being clickable
+ * (the baked-in CTA the new format asks for), so it does not count either.
+ *
  * Verified against live SC UK DOM 2026-09-23 (desktop 1440px and mobile
  * 393px/Pixel-5-class viewport):
  * - Homepage carousel: exactly 2 slides ("home" and "buffalo-blitz"
@@ -96,7 +105,16 @@ import { currentGeoFeatures, bannerCategoryPagesFor } from '../../helpers/geo-fe
  * per-slide, per-check timeline instead of one flat block.
  */
 
-const NEW_FORMAT_BRANDS = ['GC', 'MC', 'SNG', 'SC', 'PC', 'ZI'];
+// ZI is NOT new format (Reeve, 2026-12-16; tests/p2/banner.spec.ts already
+// said GC/MC/SNG/SC/PC only) - it was wrongly listed here until then.
+const NEW_FORMAT_BRANDS = ['GC', 'MC', 'SNG', 'SC', 'PC'];
+// The slide's image layer: the foreground on most brands, the background on
+// ZI, which has no foreground (see the header comment).
+async function bannerImageLayer(slide: Locator): Promise<Locator> {
+  const fg = slide.locator('[class*="MainBanner_foreground"]');
+  return (await fg.count()) > 0 ? fg.first() : slide.locator('[class*="MainBanner_background"]').first();
+}
+const TERMS_LINKS = '[class*="MainBanner_terms"] a, [class*="MainBanner_terms"] button';
 const REQUIRED_MOBILE_WIDTH = 750;
 const REQUIRED_MOBILE_HEIGHT = 484;
 
@@ -271,7 +289,7 @@ test.describe('Visual P1 - Banner', () => {
 
         for (let i = 0; i < slideCount; i++) {
           const slideLabel = slideCount > 1 ? `slide ${i + 1} of ${slideCount}` : 'single slide';
-          const foreground = slideSections.nth(i).locator('[class*="MainBanner_foreground"]').first();
+          const foreground = await bannerImageLayer(slideSections.nth(i));
 
           await test.step(`Banner image renders without a broken image (${slideLabel})`, async () => {
             const slideImg = foreground.locator('img').first();
@@ -307,7 +325,11 @@ test.describe('Visual P1 - Banner', () => {
           });
 
           await test.step(`CTA structure (${newFormat ? 'new' : 'old'} banner format, ${slideLabel})`, async () => {
-            const separateCtaCount = await foreground.locator('a, button').count();
+            // A link wrapping the whole banner picture is the image itself
+            // being clickable (the baked-in CTA), not a separate element on
+            // top of it: GC "app exclusive" slide, 2026-12-16.
+            const separateCtaCount = (await foreground.locator('a, button').filter({ hasNot: page.locator('picture, img') }).count())
+              - (await foreground.locator(TERMS_LINKS).count());
             if (newFormat) {
               expect(
                 separateCtaCount,
@@ -411,7 +433,7 @@ test.describe('Visual P1 - Banner', () => {
           test.info().annotations.push({ type: 'no-carousel-nav-mobile', description: `${label}: carousel nav arrows are hidden by design on mobile (swipe navigation instead) — nothing to check.` });
         } else {
           await test.step('Carousel nav arrows are aligned and do not overlap the banner', async () => {
-            const imageBox = await slideSections.first().locator('[class*="MainBanner_foreground"]').first().locator('img').first().boundingBox();
+            const imageBox = await (await bannerImageLayer(slideSections.first())).locator('img').first().boundingBox();
             expect(imageBox, `${label}: banner image must have a bounding box to compare nav-arrow alignment against`).not.toBeNull();
             const navCount = await navButtons.count();
             for (let i = 0; i < navCount; i++) {

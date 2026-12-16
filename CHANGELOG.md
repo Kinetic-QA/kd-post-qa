@@ -15,6 +15,12 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - **Test recordings on the results page are now sharp and in full colour.** Each test's recording used to be turned into a GIF, which can only show 256 colours and had to be made small (560 pixels wide), so game pictures and banners looked grainy. It is now an animated WebP picture, 900 pixels wide and in full colour, at about the same file size (the largest on a real Lord Ping Spain run was 1.9 MB). The full video file is still uploaded next to it as before. Runs uploaded before today keep their GIFs and still play.
 
+### Fixed
+
+- **The banner check now visits each brand's real game pages outside Spain.** For Spin Genie, Genting Casino, Prime Casino, Zingo Bingo and Ice36 in every non-Spanish market, and Lord Ping Sweden, the check was still opening Slingo's page addresses (slingo/, slots/, casino/…), which mostly do not exist on those sites. Each market now has its own list, read from that site's own menu. Checked on real runs: Spin Genie UK and Prime Casino UK pass on all 25 pages, Ice36 UK and COM and Prime Casino COM pass on every page that exists.
+- **Zingo Bingo's banners are now checked properly.** Zingo Bingo builds its banner differently from the other brands, so the check could not find the banner picture and failed every page. It now finds it. Zingo Bingo is also now treated as the older banner style (a separate button on the banner is fine and there is no fixed mobile size), as it really is. Zingo Bingo UK now passes on desktop and mobile.
+- **A banner whose whole picture is one clickable link no longer counts as having a separate button.** That is how the "built-in button" style is meant to work (seen on a Genting Casino banner).
+- **Zingo Bingo COM no longer checks bingo pages it does not have.** The .com site has no bingo rooms, so it has its own list.
 
 ### Added
 
