@@ -2666,12 +2666,24 @@ export function currentGeoFeatures(): GeoFeatureConfig {
 //   connection): read from each market's own header/menu/footer links in a
 //   real browser (GC with the stealth launcher). Every market answered from
 //   the UK except the COM sites, which send a UK visitor to the .co.uk site;
-//   PC/ZI/I36 COM use the same list as their UK site, not yet confirmed from
-//   a COM connection.
+//   PC/ZI/I36 COM were checked the same day from a South Africa connection
+//   (ZI COM has no bingo rooms, so it has its own list).
 // The banner check skips, never passes, any page that answers "page not
 // found" or sends the visitor elsewhere, so a stale address shows up as a
 // named skip in the report instead of a false pass.
 type BannerPage = { label: string; path: string };
+// Zingo Bingo's pages shared by UK and COM (COM has no bingo rooms).
+const ZI_BANNER_PAGES: BannerPage[] = [
+  { label: 'Online Slots', path: 'online-slots/' },
+  { label: 'Megaways', path: 'online-slots/megaways/' },
+  { label: 'New Slots', path: 'online-slots/new/' },
+  { label: 'Slingo', path: 'slingo/' },
+  { label: 'Jackpots', path: 'jackpots/' },
+  { label: 'Instant Win', path: 'instant-win-games/' },
+  { label: 'Casino Games', path: 'casino-games/' },
+  { label: 'Live Casino', path: 'casino-games/live-casino/' },
+  { label: 'Table Games', path: 'casino-games/table-games/' },
+];
 const BANNER_CATEGORY_PAGES: Record<string, Record<string, BannerPage[]>> = {
   LP: {
     ES: [
@@ -2999,20 +3011,15 @@ const BANNER_CATEGORY_PAGES: Record<string, Record<string, BannerPage[]>> = {
       { label: 'Online Slots', path: 'slots/' },
     ],
   },
+  // ZI COM has no bingo rooms (its own menu, 2026-12-16, from a South
+  // Africa connection), so only UK adds the two bingo pages.
   ZI: {
-    ...Object.fromEntries(['UK', 'COM'].map(geo => [geo, [
-        { label: 'Bingo Rooms', path: 'bingo-rooms/' },
-        { label: 'Video Bingo', path: 'bingo-rooms/video-bingo/' },
-        { label: 'Online Slots', path: 'online-slots/' },
-        { label: 'Megaways', path: 'online-slots/megaways/' },
-        { label: 'New Slots', path: 'online-slots/new/' },
-        { label: 'Slingo', path: 'slingo/' },
-        { label: 'Jackpots', path: 'jackpots/' },
-        { label: 'Instant Win', path: 'instant-win-games/' },
-        { label: 'Casino Games', path: 'casino-games/' },
-        { label: 'Live Casino', path: 'casino-games/live-casino/' },
-        { label: 'Table Games', path: 'casino-games/table-games/' },
-    ]])),
+    UK: [
+      { label: 'Bingo Rooms', path: 'bingo-rooms/' },
+      { label: 'Video Bingo', path: 'bingo-rooms/video-bingo/' },
+      ...ZI_BANNER_PAGES,
+    ],
+    COM: ZI_BANNER_PAGES,
   },
 };
 
