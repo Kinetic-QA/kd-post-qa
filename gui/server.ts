@@ -2347,7 +2347,7 @@ app.post('/upload', async (req, res) => {
     return;
   }
 
-  // Its own process: building the GIFs takes minutes per GEO and would
+  // Its own process: building the animations takes minutes per GEO and would
   // otherwise freeze the whole GUI. brand/dateStr were validated above.
   const oneDrive = await runNodeScript(['helpers/onedrive-upload.cjs', '--brand', brand, '--date', dateStr], {
     PINNED_REPORT_FOLDERS: JSON.stringify(pinnedFolders),
