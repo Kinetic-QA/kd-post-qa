@@ -252,10 +252,10 @@
           <span class="icon">&#128337;</span>
           <h2>Earlier Runs</h2>
         </div>
-        <p class="review-noticed-intro">Reloaded the page? Pick a finished run to bring back its Review and Upload buttons.</p>
+        <p class="review-noticed-intro">Reloaded the page? Find any finished run still on this computer to bring back its Review and Upload buttons.</p>
         <div class="results-body">
-          <select id="earlier-runs-select"></select>
-          <button id="earlier-runs-load-btn" class="action-btn">Load</button>
+          <button id="earlier-runs-open-btn" class="action-btn" type="button">Find a run</button>
+          <span id="earlier-runs-count" class="runs-modal-count"></span>
         </div>
       </section>
 
@@ -637,6 +637,28 @@
 
   </div>
   <!-- Create JIRA ticket popup: drafts, validates, and creates only after an explicit confirm step -->
+  <div id="runs-modal" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="runs-modal-title">
+      <div class="modal-header">
+        <h2 id="runs-modal-title">Find an earlier run</h2>
+        <button id="runs-modal-close" class="modal-close" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="runs-modal-filters">
+          <input id="runs-modal-search" type="search" placeholder="Search by brand, country or date, e.g. SC ES or 23 Nov" aria-label="Search runs" autocomplete="off">
+          <select id="runs-modal-brand" aria-label="Brand"></select>
+        </div>
+        <p id="runs-modal-count" class="runs-modal-count" role="status"></p>
+        <div class="runs-table-wrap runs-modal-list">
+          <table class="runs-table">
+            <thead><tr><th>Brand</th><th>Countries</th><th>Started</th><th><span class="runs-modal-sr">Action</span></th></tr></thead>
+            <tbody id="runs-modal-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="jira-modal" class="modal-backdrop" hidden>
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="jira-modal-title">
       <div class="modal-header">

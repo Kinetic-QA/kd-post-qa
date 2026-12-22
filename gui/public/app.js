@@ -2001,12 +2001,84 @@ document.addEventListener('keydown', e => {
 // ── Earlier runs ─────────────────────────────────────────────────────────
 // Review / Upload only learn which run just finished from the one-off
 // 'all-done' message, so reloading the page used to lose them. This asks the
-// server for the recent finished runs on disk and lets the person pick one,
-// which restores exactly what 'all-done' would have set.
+// server for every finished run on disk and lets the person search for one in
+// a pop-up window; loading it restores exactly what 'all-done' would have set.
 const earlierRunsCardEl = document.getElementById('earlier-runs-card');
-const earlierRunsSelectEl = document.getElementById('earlier-runs-select');
-const earlierRunsLoadBtn = document.getElementById('earlier-runs-load-btn');
+const earlierRunsOpenBtn = document.getElementById('earlier-runs-open-btn');
+const earlierRunsCountEl = document.getElementById('earlier-runs-count');
+const runsModalEl = document.getElementById('runs-modal');
+const runsModalSearchEl = document.getElementById('runs-modal-search');
+const runsModalBrandEl = document.getElementById('runs-modal-brand');
+const runsModalCountEl = document.getElementById('runs-modal-count');
+const runsModalBodyEl = document.getElementById('runs-modal-body');
 let earlierRuns = [];
+
+const runStartedText = run => new Date(run.startedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+
+// Everything a person might type for a run: brand, countries, the date as
+// 2026-11-23, 23 Nov 2026, Nov 23 or November, and the start time.
+function runSearchText(run) {
+  const d = new Date(run.startedAt);
+  const month = d.toLocaleString('en-GB', { month: 'long' });
+  const short = month.slice(0, 3);
+  const day = d.getDate();
+  return [
+    run.brand, ...Object.keys(run.reportFolders), run.dateStr, runStartedText(run),
+    `${day} ${month} ${d.getFullYear()}`, `${day} ${short}`, `${short} ${day}`,
+  ].join(' ').toLowerCase();
+}
+
+// Every typed word must start a word of the run's text, so "SC" does not also
+// find PSC, and "CA" does not find a country that merely contains it.
+function matchingRuns(query, brand) {
+  const words = query.toLowerCase().split(/[\s,]+/).filter(Boolean);
+  return earlierRuns.filter(run => {
+    if (brand && run.brand !== brand) return false;
+    const tokens = runSearchText(run).split(/[\s,]+/);
+    return words.every(w => tokens.some(t => (/^\d{1,2}$/.test(w) ? t === w : t.startsWith(w))));
+  });
+}
+
+function renderRunsModal() {
+  const found = matchingRuns(runsModalSearchEl.value, runsModalBrandEl.value);
+  runsModalBodyEl.innerHTML = '';
+  for (const run of found) {
+    const tr = document.createElement('tr');
+    for (const text of [run.brand, Object.keys(run.reportFolders).join(', '), runStartedText(run)]) {
+      const td = document.createElement('td');
+      td.textContent = text;
+      tr.appendChild(td);
+    }
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'action-btn runs-modal-load';
+    btn.textContent = 'Load';
+    btn.setAttribute('aria-label', `Load ${run.brand} run from ${runStartedText(run)}`);
+    btn.addEventListener('click', () => loadEarlierRun(run));
+    const td = document.createElement('td');
+    td.appendChild(btn);
+    tr.appendChild(td);
+    runsModalBodyEl.appendChild(tr);
+  }
+  runsModalCountEl.textContent = found.length === 0
+    ? 'No run matches. Older runs may have been cleared from this computer after they were uploaded.'
+    : `Showing ${found.length} of ${earlierRuns.length} runs, newest first.`;
+}
+
+function openRunsModal() {
+  runsModalSearchEl.value = '';
+  runsModalBrandEl.value = '';
+  renderRunsModal();
+  runsModalEl.hidden = false;
+  document.body.classList.add('modal-open');
+  runsModalSearchEl.focus();
+}
+
+function closeRunsModal() {
+  runsModalEl.hidden = true;
+  document.body.classList.remove('modal-open');
+  if (!earlierRunsCardEl.hidden) earlierRunsOpenBtn.focus();
+}
 
 async function loadEarlierRuns() {
   try {
@@ -2017,20 +2089,22 @@ async function loadEarlierRuns() {
   } catch {
     return; // The picker is a convenience; the rest of the page works without it.
   }
-  earlierRunsSelectEl.innerHTML = '';
-  earlierRuns.forEach((run, i) => {
-    const opt = document.createElement('option');
-    opt.value = String(i);
-    const when = new Date(run.startedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
-    opt.textContent = `${run.brand} — ${Object.keys(run.reportFolders).join(', ')} — started ${when}`;
-    earlierRunsSelectEl.appendChild(opt);
-  });
-  earlierRunsCardEl.hidden = earlierRuns.length === 0 || Boolean(lastRunBrand);
+  runsModalBrandEl.innerHTML = '';
+  runsModalBrandEl.appendChild(new Option('All brands', ''));
+  for (const brand of [...new Set(earlierRuns.map(r => r.brand))].sort()) runsModalBrandEl.appendChild(new Option(brand, brand));
+  earlierRunsCountEl.textContent = `${earlierRuns.length} finished run${earlierRuns.length === 1 ? '' : 's'} on this computer`;
+  // A run started while the list was loading hides the card itself.
+  earlierRunsCardEl.hidden = earlierRuns.length === 0 || Boolean(lastRunBrand) || runBtn.disabled;
 }
 
-earlierRunsLoadBtn.addEventListener('click', () => {
-  const run = earlierRuns[Number(earlierRunsSelectEl.value)];
-  if (!run) return;
+earlierRunsOpenBtn.addEventListener('click', openRunsModal);
+runsModalSearchEl.addEventListener('input', renderRunsModal);
+runsModalBrandEl.addEventListener('change', renderRunsModal);
+document.getElementById('runs-modal-close').addEventListener('click', closeRunsModal);
+runsModalEl.addEventListener('click', e => { if (e.target === runsModalEl) closeRunsModal(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !runsModalEl.hidden) closeRunsModal(); });
+
+function loadEarlierRun(run) {
   lastRunBrand = run.brand;
   lastRunDateStr = run.dateStr;
   lastRunRef = { excelReportFile: run.excelReportFile, reportFolders: run.reportFolders };
@@ -2046,9 +2120,10 @@ earlierRunsLoadBtn.addEventListener('click', () => {
   reviewBtn.disabled = false;
   reviewBtn.textContent = 'Review';
   earlierRunsCardEl.hidden = true;
+  closeRunsModal();
   loadTriage();
   resultsCardEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-});
+}
 
 loadEarlierRuns();
 

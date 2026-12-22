@@ -170,6 +170,7 @@ function backfillRun(r, { today, noGif = false, markOnline = null }) {
       bytes += fs.statSync(path.join(work, name)).size;
     }
     delete existing.reportOnly;
+    delete existing.mediaCleared; // its pictures are back
     existing.mediaBackfilled = today;
     fs.writeFileSync(reportPath, JSON.stringify(existing));
     // The day's combined report, if there is one, names the files too.

@@ -2110,6 +2110,14 @@ body.modal-open { overflow: hidden; }
 .modal-close { border: none; background: none; font-size: 26px; line-height: 1; cursor: pointer; color: var(--text-secondary); }
 .modal-body { padding: 18px 22px; }
 .modal-footer { display: flex; justify-content: flex-end; gap: 12px; padding: 14px 22px; border-top: 1px solid var(--border); background: var(--bg-hover, #f4f5f7); border-radius: 0 0 14px 14px; }
+.runs-modal-filters { display: flex; gap: 12px; flex-wrap: wrap; }
+.runs-modal-filters input { flex: 1 1 280px; min-width: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; font: inherit; }
+.runs-modal-filters select { flex: 0 0 150px; width: 150px; }
+.runs-modal-count { margin: 12px 0; color: var(--text-secondary); font-size: 13px; }
+.runs-modal-list { max-height: 55vh; overflow: auto; }
+.runs-modal-list thead th { position: sticky; top: 0; background: #fff; }
+.runs-modal-load { width: auto; padding: 6px 14px; }
+.runs-modal-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .modal-loading { color: var(--text-secondary); font-size: 14px; }
 .jira-meta { display: flex; flex-wrap: wrap; gap: 24px; margin-bottom: 14px; font-size: 13px; }
 .jira-meta-item { display: flex; flex-direction: column; gap: 2px; font-weight: 700; }
