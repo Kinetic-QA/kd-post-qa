@@ -9,6 +9,19 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [Unreleased] - 2026-12-22
+
+### Added
+
+- **A tool that lists old GIF recordings we no longer need.** Eight runs from November and December hold each recording twice, once as a GIF and once in the newer, sharper format. The new tool lists the GIFs that already have a newer copy (289 files, about 255 MB) and deletes nothing unless told to. Runs that only have GIFs are left alone. No GIFs have been deleted yet.
+
+### Changed
+
+- **You can now search for an earlier run.** The "Earlier Runs" card on the Regression Check tab used to be a drop-down with only the 10 newest runs. It now has a "Find a run" button that opens a window with every finished run still on the computer. Search by brand, country or date (for example "SC ES" or "23 Nov"), or filter by brand, then press Load to bring back its Review and Upload buttons.
+- **Results now record when their pictures and recordings were cleared.** When the storage clean-up removes a run's screenshots and recordings, that run's report now stores the date and no longer points to the missing files. This lets the results page say "cleared on <date>" instead of showing broken pictures. All test results are kept. If a run's report cannot be updated, none of its files are deleted. The results page needs its own small change to show the date; the instructions are in PLAN.md.
+
+---
+
 ## [Unreleased] - 2026-12-16
 
 ### Changed

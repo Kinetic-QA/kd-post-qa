@@ -9,8 +9,10 @@
 //   - it is 90 days old or newer;
 //   - it is pinned as a release baseline: its folder holds keep.txt (or the
 //     older ".keep"), see helpers/run-pin.cjs.
-// Otherwise its media is deleted. report.json, data.json, the pin files and
-// every other non-media file are never touched, so every past run stays readable.
+// Otherwise its media is deleted, and its report.json stops naming those files
+// and says when they went ("mediaCleared": "YYYY-MM-DD"), so the results page can
+// say so instead of showing broken pictures. Every result stays in report.json;
+// data.json, the pin files and every other non-media file are never touched.
 //
 // Default is a DRY RUN: it only lists what would go. Add --apply to delete.
 //
@@ -112,11 +114,53 @@ function planRetention(dataDir, { today, keepLast = 3, keepDays = 90 } = {}) {
   return { runs, ignored };
 }
 
-// Deletes the media listed in a plan. Returns what it freed.
-function applyRetention(plan) {
+const MEDIA_FIELDS = ['shot', 'shots', 'video', 'anim', 'gif'];
+const rowsOf = report => (report.specs ?? []).flatMap(s => s.tests ?? []);
+
+// The day's combined report (Data/<BRAND>/<date>/report.json) names the same
+// files with the run's folder in front ("ES/18-44-07/shot-1.png"). Takes out
+// the given fields for this run's rows only (or just the named files);
+// other countries and runs stay.
+function dropFromDayReport(run, fields, onlyNames = null) {
+  const dayReport = path.join(path.dirname(run.run ? path.dirname(run.dir) : run.dir), 'report.json');
+  if (!fs.existsSync(dayReport)) return;
+  const folder = run.run ? `${run.geo}/${run.run}` : run.geo;
+  const isThisRun = v => typeof v === 'string' && path.posix.dirname(v) === folder && (!onlyNames || onlyNames.has(path.posix.basename(v)));
+  const report = JSON.parse(fs.readFileSync(dayReport, 'utf8'));
+  let changed = false;
+  for (const t of rowsOf(report)) {
+    for (const f of fields) {
+      if (Array.isArray(t[f]) ? t[f].some(isThisRun) : isThisRun(t[f])) { delete t[f]; changed = true; }
+    }
+  }
+  if (changed) fs.writeFileSync(dayReport, JSON.stringify(report));
+}
+
+// Makes a run's report.json (and its day's combined one) stop naming media that
+// is about to go, and records the date. A second go keeps the first date.
+function markMediaCleared(run, today) {
+  const reportPath = path.join(run.dir, 'report.json');
+  if (!fs.existsSync(reportPath)) return;
+  const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+  dropFromDayReport(run, MEDIA_FIELDS);
+  for (const t of rowsOf(report)) for (const f of MEDIA_FIELDS) delete t[f];
+  report.mediaCleared = report.mediaCleared || today;
+  fs.writeFileSync(reportPath, JSON.stringify(report));
+}
+
+// Deletes the media listed in a plan. Returns what it freed. The report is
+// updated first: if that fails, that run's files are left alone and listed.
+function applyRetention(plan, { today = localToday() } = {}) {
   let files = 0, bytes = 0;
   const failed = [];
   for (const r of plan.runs) {
+    if (r.media.length === 0) continue;
+    try {
+      markMediaCleared(r, today);
+    } catch (err) {
+      failed.push(`${r.dir}: its report could not be updated, so nothing was deleted (${err.message})`);
+      continue;
+    }
     for (const m of r.media) {
       try {
         fs.rmSync(m.path, { force: true });
@@ -177,7 +221,7 @@ function main(argv) {
     const name = `${r.brand} ${r.geo} ${r.date}${r.run ? ` ${r.run}` : ''}`.padEnd(33);
     if (r.keepReasons.length) console.log(`  keep    ${name} ${r.keepReasons.join('; ')}`);
     else if (r.media.length === 0) console.log(`  done    ${name} no media left (report.json only)`);
-    else console.log(`  ${apply ? 'remove' : 'would remove'}  ${name} ${r.media.length} media files, ${mb(r.media.reduce((m, f) => m + f.bytes, 0))} (report.json stays)`);
+    else console.log(`  ${apply ? 'remove' : 'would remove'}  ${name} ${r.media.length} media files, ${mb(r.media.reduce((m, f) => m + f.bytes, 0))} (results stay)`);
   }
   if (plan.ignored.length) console.log(`\nNot looked at (not a brand/date/country folder): ${plan.ignored.join(', ')}`);
   const kept = plan.runs.filter(r => r.keepReasons.length).length;
@@ -187,8 +231,8 @@ function main(argv) {
     if (sweep.length) console.log('Dry run only. Add --apply to delete these files.');
     return;
   }
-  const done = applyRetention(plan);
-  console.log(`Deleted ${done.files} media files, freed ${mb(done.bytes)}. report.json, data.json and ${PIN_FILE} files were not touched.`);
+  const done = applyRetention(plan, { today });
+  console.log(`Deleted ${done.files} media files, freed ${mb(done.bytes)}. Every result stays; each cleaned run's report.json now says when its media was cleared.`);
   if (done.failed.length) {
     console.log(`Could not delete ${done.failed.length} files:\n  ${done.failed.join('\n  ')}`);
     process.exitCode = 1;
@@ -199,4 +243,4 @@ if (require.main === module) {
   try { main(process.argv.slice(2)); } catch (err) { console.error(err.message); process.exit(1); }
 }
 
-module.exports = { planRetention, applyRetention, ageInDays, MEDIA_EXT };
+module.exports = { planRetention, applyRetention, dropFromDayReport, ageInDays, MEDIA_EXT };

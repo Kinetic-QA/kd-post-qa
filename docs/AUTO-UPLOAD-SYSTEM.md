@@ -143,9 +143,11 @@ screenshots, GIFs, WebPs and recordings while **any** of these is true:
 - its folder holds a `keep.txt` file (a pinned release baseline; the file's
   first line is its label, e.g. `GC 2.1 release baseline`).
 
-Otherwise only its pictures and videos are deleted. `report.json`,
-`data.json`, the pin file and any other file are never touched, so every past run
-can still be read on the page. Folders that are not `Data/<BRAND>/<date>/<GEO>/`
+Otherwise its pictures and videos are deleted. Its `report.json` keeps every
+result, stops naming those files and gets `"mediaCleared": "YYYY-MM-DD"`, so the
+page can say when they were cleared. If a report cannot be updated, that run is
+left alone and listed. `data.json`, the pin file and any other file are never
+touched, so every past run can still be read on the page. Folders that are not `Data/<BRAND>/<date>/<GEO>/`
 or a run folder inside it (like the old `_combined-...` folder) are left alone.
 
 The same clean-up is on the GUI Dashboard: **OneDrive Storage** → "Check
@@ -161,6 +163,13 @@ Options: `--dir <Data folder>`, `--today YYYY-MM-DD`, `--keep-last 3`,
 `--keep-days 90`. It is safe to run repeatedly. The **staging** copy uses its
 own temp folder and refuses `--apply` on any folder outside the system temp
 folder; a dry run against the real folder is allowed.
+
+## Removing GIFs that also exist as WebP (one-off)
+
+Eight runs from November and December 2026 hold both a GIF and a WebP of each
+recording. `node scripts/remove-old-gifs.cjs` lists the GIFs that have a real
+WebP twin and deletes nothing. With `--apply` it deletes them and takes their
+names out of `report.json`. Runs that only have GIFs are never touched.
 
 ## Back-filling pictures for older runs
 

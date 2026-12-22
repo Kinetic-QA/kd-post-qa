@@ -112,6 +112,38 @@ test.describe('retention clean-up', () => {
     expect(applyRetention(planRetention(root, { today: '2026-12-08' })).files).toBe(0);
   });
 
+  test('a cleaned run says when, names no media, and keeps every result', () => {
+    const row = { id: 'BN-01', name: 'Banner', status: 'failed', ms: 12, error: 'x', shot: 'a.png', shots: ['a.png', 'a2.png'], video: 'a.webm', anim: 'a.webp', gif: 'a.gif' };
+    for (const d of ['2026-01-01', '2026-02-01', '2026-03-01', '2026-04-01']) {
+      makeRun(root, 'SC', d, 'UK', { 'report.json': JSON.stringify({ brand: 'SC', run: 'run-10-00-00', specs: [{ file: 'b.spec.ts', tests: [row] }] }) });
+    }
+    // The day's combined report also holds ES and a later UK run; only the cleaned run's rows change.
+    const day = path.join(root, 'SC', '2026-01-01', 'report.json');
+    const esRow = { id: 'E', video: 'ES/a.webm' };
+    const laterRow = { id: 'L', video: 'UK/11-00-00/a.webm' };
+    fs.writeFileSync(day, JSON.stringify({ geo: 'all', specs: [{ file: 'b.spec.ts', tests: [{ id: 'BN-01', shot: 'UK/a.png', shots: ['UK/a.png'], video: 'UK/a.webm', gif: 'UK/a.gif' }, esRow, laterRow] }] }));
+
+    applyRetention(planRetention(root, { today: '2026-12-08' }), { today: '2026-12-08' });
+    const read = (p: string) => JSON.parse(fs.readFileSync(p, 'utf8'));
+    const cleaned = read(path.join(root, 'SC', '2026-01-01', 'UK', 'report.json'));
+    expect(cleaned.mediaCleared).toBe('2026-12-08');
+    expect(cleaned.specs[0].tests).toEqual([{ id: 'BN-01', name: 'Banner', status: 'failed', ms: 12, error: 'x' }]);
+    expect(read(day).specs[0].tests).toEqual([{ id: 'BN-01' }, esRow, laterRow]);
+    const kept = read(path.join(root, 'SC', '2026-04-01', 'UK', 'report.json'));
+    expect(kept.mediaCleared).toBeUndefined();
+    expect(kept.specs[0].tests[0]).toEqual(row);
+  });
+
+  test('a run whose report cannot be read keeps its media and is listed', () => {
+    for (const d of ['2026-01-01', '2026-02-01', '2026-03-01', '2026-04-01']) makeRun(root, 'SC', d, 'UK');
+    const dir = path.join(root, 'SC', '2026-01-01', 'UK');
+    fs.writeFileSync(path.join(dir, 'report.json'), '{broken');
+    const done = applyRetention(planRetention(root, { today: '2026-12-08' }));
+    expect(done.files).toBe(0);
+    expect(done.failed).toHaveLength(1);
+    expect(fs.existsSync(path.join(dir, 'a.png'))).toBe(true);
+  });
+
   test('ignores folders that are not brand/date/country, like old _combined folders', () => {
     makeRun(root, 'PC', '2026-01-01', '_combined-UK-ES');
     fs.mkdirSync(path.join(root, 'PC', 'not-a-date'), { recursive: true });

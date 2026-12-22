@@ -2514,7 +2514,8 @@ app.get('/recent-runs', (_req, res) => {
     }
 
     runs.sort((a, b) => b.startMs - a.startMs);
-    res.json({ runs: runs.slice(0, 10).map(({ startMs: _startMs, ...r }) => r) });
+    // Every run, newest first: the Earlier Runs window searches the whole list.
+    res.json({ runs: runs.map(({ startMs: _startMs, ...r }) => r) });
   } catch (err) {
     res.status(500).json({ error: `Could not list recent runs: ${(err as Error).message}` });
   }
